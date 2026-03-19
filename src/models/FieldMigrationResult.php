@@ -10,6 +10,7 @@ class FieldMigrationResult extends Model
     public array $skipped = [];
     public array $warnings = [];
     public array $errors = [];
+    public array $mappings = [];
 
     public function hasErrors($attribute = null): bool
     {
