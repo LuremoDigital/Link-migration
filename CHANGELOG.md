@@ -17,6 +17,7 @@
 
 ### Fixed
 
+- A link to a deleted element no longer holds up the migration, and no longer loses its text. It is copied as it is: a native link to a deleted element has no URL, just like the source link. The report counts these links under `deadLinks`, and the guide lists the ones you can repair.
 - `prepare-fields` and `finalize` now save field layouts in the project config. Before, they changed only the database, so deployed environments never got the native fields in their layouts. If you ran `prepare-fields` with an earlier version, run it again before you deploy.
 - On multi-site installs, links to entries, assets and categories now keep the site they point to. Before, every site linked to the element in the primary site, without a warning. Run `migrate/content` again to correct fields that are not finalized yet. A link to an element in another site no longer blocks finalization.
 - `mismatches` no longer reports the source fields in `config/project`. Before, a Hyper field with its own link types always gave mismatches that no template change could solve.

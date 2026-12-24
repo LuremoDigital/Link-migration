@@ -146,6 +146,41 @@ final class ContentMigrationServiceTest extends TestCase
         }
     }
 
+    public function testDeadLinksAreCopiedWithTheirText(): void
+    {
+        $convert = static fn(string $method, array $value, bool $isDerivative = false) => (new \ReflectionMethod(ContentMigrationService::class, $method))
+            ->invoke(new class($isDerivative) extends ContentMigrationService {
+                public function __construct(private bool $derivative)
+                {
+                    parent::__construct();
+                }
+
+                protected function findLinkedElement(string $type, int $elementId, mixed $siteId): ?\craft\base\ElementInterface
+                {
+                    return null;
+                }
+
+                protected function isDerivative(int $elementId): bool
+                {
+                    return $this->derivative;
+                }
+            }, $value, 1);
+
+        $hyper = $convert('convertHyperValue', ['type' => 'entry', 'linkValue' => 15, 'linkSiteId' => 2, 'linkText' => 'Read']);
+        self::assertSame('ok', $hyper['status']);
+        self::assertTrue($hyper['isDead']);
+        self::assertSame([], $hyper['warnings']);
+        self::assertSame(['type' => 'entry', 'value' => '{entry:15@2:url}', 'label' => 'Read'], $hyper['payload']);
+
+        $typed = $convert('convertTypedLinkValue', ['type' => 'asset', 'linkedId' => 15, 'payload' => ['customText' => 'Read']]);
+        self::assertTrue($typed['isDead']);
+        self::assertSame(['type' => 'asset', 'value' => '{asset:15@1:url}', 'label' => 'Read'], $typed['payload']);
+
+        // These can still work in Hyper, or do not say what they point to.
+        self::assertSame('unsupported', $convert('convertHyperValue', ['type' => 'entry', 'linkValue' => 15], true)['status']);
+        self::assertSame('unsupported', $convert('convertHyperValue', ['type' => 'entry', 'linkValue' => 'x'])['status']);
+    }
+
     public function testNativeLinkToTheElementInAnotherSiteIsNotCurrent(): void
     {
         $method = new \ReflectionMethod(ContentMigrationService::class, 'migratedTargetIsCurrent');

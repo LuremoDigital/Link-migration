@@ -116,6 +116,8 @@ php craft link-migrator/migrate/finalize --force=1 --acknowledge-mismatches=1 --
 
 `audit`, `status`, and `mismatches` do not change fields, content, or migration mappings. `mismatches` intentionally exits non-zero when it finds potential source Link API usage. Every non-dry-run write command requires `--force=1`; `finalize` additionally requires `--acknowledge-mismatches=1` when the scanner finds mismatches. A successful `content` run can still return non-zero for warnings, so resolve its report before finalizing.
 
+A link to a deleted element does not hold up the migration. It is copied with its text and has no URL, just like the source link. The report counts these links under `deadLinks`. Check `entry.ctaLink.url` in your templates before you show the link, because `.label` still returns the text.
+
 With `--keep-handles=1`, `finalize` gives each native field the handle of its source field in the field layouts, as the guide does. Without it, templates must change from `entry.ctaLink` to `entry.ctaLinkNative`. The mismatch scanner does not report that change.
 
 ### Migrate one field
@@ -215,7 +217,7 @@ php craft link-migrator/migrate/mismatches
 
 The command exits non-zero when it finds likely mismatches, making it useful in CI and deployment checklists. Source-only API names are scoped to audited field handles and simple Twig/PHP aliases, so unrelated application methods do not block finalization. Native no-argument `getLink()`, `getElement()`, and `getUrl()` calls are left alone.
 
-An empty native link is `null`, while Hyper returns an object. Where a link can be empty, use `{% if entry.ctaLink %}` around it or `entry.ctaLink.url ?? null`.
+An empty native link is `null`, while Hyper returns an object. Where a link can be empty, use `{% if entry.ctaLink.url ?? null %}` around it.
 
 Common changes include:
 
