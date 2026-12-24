@@ -335,10 +335,10 @@ final class ContentMigrationServiceTest extends TestCase
     }
 
     #[DataProvider('clearedLinks')]
-    public function testFindsLinksThatWereClearedAfterTheCopy(bool $isCleared, ?array $native, ?array $copied, string $sourceKind = 'hyper', bool $isRevision = false): void
+    public function testFindsLinksThatWereClearedAfterTheCopy(bool $isCleared, ?array $native, ?array $copied, string $sourceKind = 'hyper', bool $isRevision = false, bool $isStored = true): void
     {
-        $service = new class($copied) extends ContentMigrationService {
-            public function __construct(private readonly ?array $copied)
+        $service = new class($copied, $isStored) extends ContentMigrationService {
+            public function __construct(private readonly ?array $copied, private readonly bool $isStored)
             {
                 parent::__construct();
             }
@@ -346,6 +346,11 @@ final class ContentMigrationServiceTest extends TestCase
             protected function lastCopiedValue(ElementInterface $element, FieldAudit $fieldAudit): ?array
             {
                 return $this->copied;
+            }
+
+            protected function hasStoredSourceValue(ElementInterface $element, FieldAudit $fieldAudit): bool
+            {
+                return $this->isStored;
             }
         };
 
@@ -369,7 +374,8 @@ final class ContentMigrationServiceTest extends TestCase
             'never copied' => [false, $native, null],
             'the native link was changed by hand' => [false, ['label' => 'By hand'] + $native, $hyper],
             'in a revision' => [true, $native, $hyper, 'hyper', true],
-            'Typed Link' => [true, $native, $typed, 'typed-link'],
+            'Craft dropped the source value' => [false, $native, $hyper, 'hyper', false, false],
+            'Typed Link' => [true, $native, $typed, 'typed-link', false, false],
             'Typed Link in a revision' => [false, $native, $typed, 'typed-link', true],
         ];
     }
