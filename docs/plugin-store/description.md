@@ -66,6 +66,6 @@ The whole migration was tested with Hyper 2.3.19 and 3.4.0, and with Typed Link 
 
 ## Free and open source
 
-I built Link Migrator after a client asked if their site could use Craft's own Link field instead of a plugin. It is free, with every feature included, under the MIT license. Found a bug? [Report it on GitHub](https://github.com/LuremoDigital/Link-migration/issues).
+Link Migrator is free, with every feature included, under the MIT license. Found a bug? [Report it on GitHub](https://github.com/LuremoDigital/Link-migration/issues).
 
 Link Migrator is not affiliated with Verbb, which makes Hyper, or with the makers of Typed Link Field.
