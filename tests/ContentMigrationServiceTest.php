@@ -130,6 +130,26 @@ final class ContentMigrationServiceTest extends TestCase
         }
     }
 
+    public function testHyper3LinkWithoutAChoiceFollowsTheNewWindowDefaultOfItsField(): void
+    {
+        $method = new \ReflectionMethod(ContentMigrationService::class, 'convertSourceValue');
+        $link = ['linkTypeHandle' => 'url', 'linkValue' => 'https://example.test'];
+        $hyper3 = ['linkTypeConfig' => 'custom', 'newWindow' => true, 'defaultNewWindow' => true];
+
+        foreach ([
+            'default on' => ['_blank', $hyper3, $link],
+            'default off' => [null, ['defaultNewWindow' => false] + $hyper3, $link],
+            'field without the setting' => [null, ['newWindow' => false] + $hyper3, $link],
+            'turned off in the link' => [null, $hyper3, $link + ['newWindow' => false]],
+            'Hyper 2 ignores the default' => [null, array_diff_key($hyper3, ['linkTypeConfig' => true]), ['type' => 'url'] + $link],
+        ] as $name => [$target, $settings, $value]) {
+            $audit = new FieldAudit(['sourceKind' => 'hyper', 'rawSettings' => $settings]);
+            $conversion = $method->invoke(new ContentMigrationService(), $audit, $value, 1);
+
+            self::assertSame($target, $conversion['payload']['target'] ?? null, $name);
+        }
+    }
+
     public function testKeepsHyperTitleAndAriaLabel(): void
     {
         $conversion = $this->convertHyperUrlWithAttributes(new Link([
