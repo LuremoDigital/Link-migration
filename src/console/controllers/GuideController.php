@@ -224,6 +224,19 @@ class GuideController extends Controller
         }
 
         if (!LinkMigrator::$plugin->getPlan()->canChangeFields()) {
+            $blocked = $this->plansAt(FieldPlan::STEP_CONTENT);
+            if ($blocked !== []) {
+                $this->warning(sprintf(
+                    'This environment is not ready yet. Ready: %s. Not ready: %s. Do not deploy a project config that removes the fields that are not ready: their links would be lost.',
+                    $this->handles($this->plansAt(FieldPlan::STEP_FINALIZE)),
+                    $this->handles($blocked),
+                ));
+                return $this->stop('Fix the links above, then run');
+            }
+            if ($this->field !== null) {
+                $this->success("{$this->field} is ready in this environment. Run `" . self::COMMAND . '` without `--field` to check the other fields.');
+                return ExitCode::OK;
+            }
             $this->success('This environment is ready. When all your environments are, run `' . self::COMMAND . '` where you normally edit fields to finish the migration.');
             return ExitCode::OK;
         }
@@ -351,7 +364,8 @@ class GuideController extends Controller
             foreach ($result->errors as $item) {
                 $this->failure("{$item['field']}: {$item['reason']}");
             }
-            $this->stop('Nothing was changed for the fields above. To try again, run');
+            $this->line('The fields above still use the source plugin, in some or all of their field layouts. The source fields and their values are still there.');
+            $this->stop('Solve this, then run');
             return ExitCode::UNSPECIFIED_ERROR;
         }
 

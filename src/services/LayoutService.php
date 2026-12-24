@@ -8,6 +8,7 @@ use craft\base\FieldInterface;
 use craft\fieldlayoutelements\CustomField;
 use craft\fields\Link;
 use craft\models\FieldLayout;
+use luremo\linkmigrator\LinkMigrator;
 
 class LayoutService extends Component
 {
@@ -23,12 +24,11 @@ class LayoutService extends Component
      */
     public function save(FieldLayout $layout): void
     {
-        if (!$layout->validate()) {
-            throw new \RuntimeException(sprintf(
-                'A field layout could not be saved: %s',
-                implode(' ', $layout->getFirstErrors())
-            ));
+        // The project config only refuses layouts that it contains itself.
+        if (!LinkMigrator::$plugin->getPlan()->canChangeFields()) {
+            throw new \RuntimeException('Field layouts cannot be changed in this environment, because `allowAdminChanges` is off.');
         }
+        $this->assertValid($layout);
 
         $projectConfig = Craft::$app->getProjectConfig();
         $path = self::findLayoutPath($projectConfig->get(), (string)$layout->uid);
@@ -39,6 +39,30 @@ class LayoutService extends Component
         if (!Craft::$app->getFields()->saveLayout($layout, false)) {
             throw new \RuntimeException('saveLayout() returned false.');
         }
+    }
+
+    public function assertValid(FieldLayout $layout): void
+    {
+        if (!$layout->validate()) {
+            throw new \RuntimeException(sprintf(
+                'A field layout could not be saved: %s',
+                implode(' ', $layout->getFirstErrors())
+            ));
+        }
+    }
+
+    /**
+     * A copy to change. Craft keeps one object for each layout, so a change that is not saved would
+     * otherwise be saved along with the next field in that layout.
+     */
+    public function copy(FieldLayout $layout): FieldLayout
+    {
+        $copy = FieldLayout::createFromConfig($layout->getConfig() ?? []);
+        $copy->id = $layout->id;
+        $copy->uid = $layout->uid;
+        $copy->type = $layout->type;
+
+        return $copy;
     }
 
     /**

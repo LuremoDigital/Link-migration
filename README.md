@@ -98,9 +98,11 @@ Does your site also run somewhere else? The new fields travel with your project 
    php craft link-migrator
    ```
 
+   If it says that the environment is not ready yet, fix the links it lists first. Do not deploy the switch for those fields.
+
    If fields can be changed there too (`allowAdminChanges` is on), the guide asks about other environments instead. Its content is copied by then, so answer `todo` to stop.
 4. **Where you edit fields:** run `php craft link-migrator` again and answer `done`. Change your templates and switch over.
-5. **In every other environment:** just before you deploy the switch, run `php craft link-migrator` once more. This copies links that editors changed in the meantime. Ask them not to edit links until the deploy is done.
+5. **In every other environment:** just before you deploy the switch, run `php craft link-migrator` once more. This also copies links that editors changed or cleared in the meantime. Ask them not to edit links until the deploy is done.
 6. **Deploy the switch:** commit `config/project` together with your template changes, deploy them, and run `php craft project-config/apply`.
 
 > [!WARNING]

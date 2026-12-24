@@ -164,7 +164,7 @@ class FieldMigrationService extends Component
                     $candidates = $this->findConventionCandidates($fieldAudit->handle . 'Native');
                     if (count($candidates) > 1) {
                         throw new \RuntimeException(sprintf(
-                            'Multiple candidate native Link fields found (%s). Re-run with --field=%s and --target.',
+                            'Multiple candidate native Link fields found (%s). Choose one with `php craft link-migrator/migrate/adopt-prepared --field=%s --target=<handle> --force=1`.',
                             implode(', ', array_column($candidates, 'handle')),
                             $fieldAudit->handle
                         ));
@@ -274,7 +274,7 @@ class FieldMigrationService extends Component
      *
      * @return array<array{id: int, uid: string, handle: string, types: string[]}>
      */
-    private function findConventionCandidates(string $baseHandle): array
+    public function findConventionCandidates(string $baseHandle): array
     {
         $candidates = [];
         $candidate = $baseHandle;

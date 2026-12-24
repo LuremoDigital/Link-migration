@@ -31,6 +31,10 @@
 - The guide now recommends `php craft utils/prune-revisions --max-revisions=0`. Without the option, Craft asks how many revisions to keep and suggests `maxRevisions`, so the revision with the problem usually stayed.
 - The warning for SMS links no longer says that Craft has no SMS link type. Craft has one since 5.7, but Link Migrator does not convert SMS links.
 - `mismatches` and the guide now name `tel` instead of `phone` as the native type for Hyper phone links.
+- `content` now copies a link again when only its text, new-tab setting or another attribute changed in the source field, and `finalize` checks these too. Before, both only compared the type and destination, so such a change was lost without a warning. Changes made by hand in the native field before the switch are replaced by the source link.
+- A Hyper link that is cleared after it was copied is now cleared in the native field as well. Before, the old link came back after the switch. For Typed Link, `content` gives a warning instead. A native link that was filled in by hand is left alone.
+- A field no longer counts as ready when a later `content` run fails.
+- `finalize` now checks every field layout before it saves the first one, so an invalid layout no longer leaves a field switched over in only some of its layouts.
 - A dry run of `content` now counts links that can only be copied in part as warnings, also when they were copied before. Like a real run, it then returns a non-zero exit code.
 - On multi-site installs, the first `migrate/content` no longer reports “Native Link target does not match the current Hyper value” for revisions that Craft creates during the run.
 

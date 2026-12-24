@@ -44,13 +44,13 @@ class PlanService extends Component
         bool $isSupported,
         bool $isMapped,
         bool $isPlaced,
-        bool $isContentCopied,
+        bool $isContentVerified,
         bool $canChangeFields,
         string $phase = FieldMapping::PHASE_AUDITED,
     ): string {
         if (!$isInUse) {
             return match (true) {
-                $isContentCopied => FieldPlan::STEP_DONE,
+                $isContentVerified => FieldPlan::STEP_DONE,
                 $isPlaced => FieldPlan::STEP_TOO_EARLY,
                 default => FieldPlan::STEP_UNUSED,
             };
@@ -76,13 +76,23 @@ class PlanService extends Component
         $isMapped = $target instanceof Link;
 
         if (!$isMapped) {
-            $target = $fields->getFieldByHandle($field->handle . 'Native');
-            $target = $target instanceof Link ? $target : null;
+            $target = null;
         }
 
-        $isPlaced = $target !== null && ($field->containers === []
-            ? $fields->findFieldUsages($target) !== []
-            : array_filter($field->containers, static fn($layout) => !$layouts->hasField($layout, $target)) === []);
+        $isPlacedField = static fn(Link $link): bool => $field->containers === []
+            ? $fields->findFieldUsages($link) !== []
+            : array_filter($field->containers, static fn($layout) => !$layouts->hasField($layout, $link)) === [];
+
+        if ($target === null) {
+            foreach (LinkMigrator::$plugin->getFieldMigration()->findConventionCandidates($field->handle . 'Native') as $candidate) {
+                $link = $fields->getFieldByHandle($candidate['handle']);
+                if ($link instanceof Link && $isPlacedField($link)) {
+                    $target = $link;
+                    break;
+                }
+            }
+        }
+        $isPlaced = $target !== null && $isPlacedField($target);
 
         return new FieldPlan([
             'field' => $field,
@@ -92,7 +102,7 @@ class PlanService extends Component
                 isSupported: $field->mapping->status !== MappingDecision::STATUS_UNSUPPORTED,
                 isMapped: $isMapped,
                 isPlaced: $isPlaced,
-                isContentCopied: $mapping?->contentMigratedAt !== null || $mapping?->finalizedAt !== null,
+                isContentVerified: in_array($mapping?->phase, [FieldMapping::PHASE_READY_TO_FINALIZE, FieldMapping::PHASE_FINALIZED], true),
                 canChangeFields: $this->canChangeFields(),
                 phase: $mapping?->phase ?? FieldMapping::PHASE_AUDITED,
             ),

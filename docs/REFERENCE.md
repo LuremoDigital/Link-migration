@@ -31,7 +31,7 @@ All commands start with `php craft link-migrator/migrate/`.
 - `prepare-fields` and `finalize` need an environment where `allowAdminChanges` is on. The other commands also work where it is off.
 - `finalize` handles each field on its own. If one field is not ready, the others are still switched over.
 - `finalize` does not delete the source fields. Their values stay in the database until an entry is saved, because Craft then drops the values of fields that are no longer in its layout.
-- Until you switch over, you can run `content` again at any time. It skips links that are already copied and copies the ones that changed.
+- Until you switch over, you can run `content` again at any time. It skips links that are already copied and copies the ones that changed. Until then the source field counts: a change made by hand to a copied native link is replaced.
 - The old `fields` and `all` commands do nothing except point to the current ones.
 
 ## Options
@@ -140,6 +140,7 @@ Other attributes, and values that Craft would change, such as the class `md:flex
 ### Links that need a closer look
 
 - **Deleted elements:** the link is copied with its text and has no URL, just like the source link. The report counts these under `deadLinks`. `.label` still returns the text, so check `.url` before you show the link.
+- **Cleared links:** a Hyper link that was cleared after it was copied is cleared in the native field too. For Typed Link you get a warning, which holds up the field until you clear the native field yourself. A native link that you filled in by hand, next to an empty source field, stays as it is.
 - **No destination:** a link with only a text, such as Hyper's Passive type, is not copied, because Craft stores nothing without a destination. It gives a warning and holds up `finalize` until you give it a destination or clear it. In old revisions it does not hold it up: the report lists the texts under `revisionTexts`. A link without a text and a destination counts as empty and gives no warning, even if it has a title, an ARIA label or custom fields.
 
 ### Typed Link Field
