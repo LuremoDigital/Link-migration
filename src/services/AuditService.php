@@ -6,6 +6,7 @@ use Craft;
 use craft\base\Component;
 use craft\db\Query;
 use craft\fields\Link;
+use craft\fields\MissingField;
 use craft\fields\linktypes\Url;
 use craft\services\ElementSources;
 use luremo\linkmigrator\LinkMigrator;
@@ -313,7 +314,9 @@ class AuditService extends Component
             $linkTypes = $this->extractLinkTypes($settings, $sourceKind);
             $fieldLayouts = $this->extractCustomFieldLayouts($settings);
             $multi = (bool)($settings['multipleLinks'] ?? $settings['allowMultiple'] ?? false);
-            $sourcePluginAvailable = $sourceKind !== 'typed-link' || $this->typedLinkPluginAvailable($field);
+            $sourcePluginAvailable = $sourceKind === 'typed-link'
+                ? $this->typedLinkPluginAvailable($field)
+                : !$field instanceof MissingField;
 
             $audit = new FieldAudit([
                 'fieldId' => (int)$field->id,
@@ -342,7 +345,7 @@ class AuditService extends Component
                 );
             if (!$sourcePluginAvailable) {
                 $audit->mapping->status = MappingDecision::STATUS_UNSUPPORTED;
-                $audit->mapping->unsupportedReasons[] = 'Typed Link Field is not installed and enabled, so its values cannot be hydrated for migration.';
+                $audit->mapping->unsupportedReasons[] = ($sourceKind === 'typed-link' ? 'Typed Link Field' : 'Hyper') . ' is not installed and enabled, so its values cannot be hydrated for migration.';
             }
             foreach ($this->layoutHandles($audit->containers, $audit->uid) as $handles) {
                 array_push($audit->layoutHandles, ...$handles);
@@ -402,6 +405,8 @@ class AuditService extends Component
             is_a($field, 'verbb\\hyper\\fields\\HyperField', true)
             || is_a($field, 'verbb\\hyper\\fields\\Hyper', true)
             || str_contains($field::class, '\\hyper\\fields\\')
+            // Craft loads the field as a missing field while Hyper is disabled or not installed.
+            || str_starts_with($storedType, 'verbb\\hyper\\fields\\')
         ) ? 'hyper' : null;
     }
 

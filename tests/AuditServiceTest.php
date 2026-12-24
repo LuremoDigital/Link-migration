@@ -6,6 +6,7 @@ namespace luremo\linkmigrator\tests;
 
 use Craft;
 use craft\fields\Link;
+use craft\fields\MissingField;
 use luremo\linkmigrator\services\AuditService;
 use PHPUnit\Framework\TestCase;
 use yii\db\Connection;
@@ -498,6 +499,14 @@ PHP,
 
         self::assertSame($settings, $resolved);
         self::assertSame(['url'], $this->extractLinkTypes($resolved));
+    }
+
+    public function testRecognizesAHyperFieldWhileHyperIsDisabled(): void
+    {
+        $method = new \ReflectionMethod(AuditService::class, 'sourceKind');
+
+        self::assertSame('hyper', $method->invoke(new AuditService(), new MissingField(), 'verbb\\hyper\\fields\\HyperField'));
+        self::assertNull($method->invoke(new AuditService(), new MissingField(), 'another\\plugin\\Field'));
     }
 
     public function testANativeFieldWithTheOldHandleIsNotASourceField(): void

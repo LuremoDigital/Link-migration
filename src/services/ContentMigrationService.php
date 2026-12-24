@@ -53,7 +53,7 @@ class ContentMigrationService extends Component
             if (!$fieldAudit->sourcePluginAvailable) {
                 $result->recordError([
                     'field' => $fieldAudit->handle,
-                    'reason' => 'Typed Link Field must be installed and enabled so its values can be hydrated before content migration.',
+                    'reason' => ($fieldAudit->sourceKind === 'typed-link' ? 'Typed Link Field' : 'Hyper') . ' must be installed and enabled so its values can be hydrated before content migration.',
                 ]);
                 continue;
             }
