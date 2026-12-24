@@ -10,7 +10,7 @@
 
 <p align="center">
   <a href="https://plugins.craftcms.com/link-migrator"><img src="https://img.shields.io/badge/Craft%20Plugin%20Store-link--migrator-E5422B.svg" alt="Craft Plugin Store"></a>
-  <img src="https://img.shields.io/badge/Craft%20CMS-5.3%2B-E5422B.svg" alt="Craft CMS 5.3+">
+  <img src="https://img.shields.io/badge/Craft%20CMS-5.5%2B-E5422B.svg" alt="Craft CMS 5.5+">
   <img src="https://img.shields.io/badge/PHP-8.2%2B-777BB4.svg" alt="PHP 8.2+">
   <img src="https://img.shields.io/badge/license-MIT-0F172A.svg" alt="MIT license">
 </p>
@@ -31,7 +31,7 @@ Link Migrator is free.
 
 ## Before you start
 
-- You need Craft 5.3 or later and PHP 8.2 or later. Craft 5.6 or later is better: older versions have no place for things like a link's title, class or `rel`.
+- You need Craft 5.5 or later and PHP 8.2 or later. Craft 5.6 or later is better: older versions have no place for things like a link's title, class or `rel`.
 - Keep Hyper or Typed Link Field installed and enabled until every field is switched over in every environment.
 - Back up your database and commit `config/project`. The guide also offers a database backup before it changes anything.
 - Try it on a copy of your site first. The whole migration was tested with Hyper 2.3.19 and 3.4.0, and with Typed Link Field 3.0.0-beta.
