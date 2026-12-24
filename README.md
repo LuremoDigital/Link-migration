@@ -5,283 +5,159 @@
 <h1 align="center">Link Migrator</h1>
 
 <p align="center">
-  Migrate Verbb Hyper or Typed Link Field fields and content to Craft CMS native Link fields — safely, in stages, from the CLI.
+  Move your Hyper or Typed Link fields to Craft's own Link field with one guided command.
 </p>
 
 <p align="center">
   <a href="https://plugins.craftcms.com/link-migrator"><img src="https://img.shields.io/badge/Craft%20Plugin%20Store-link--migrator-E5422B.svg" alt="Craft Plugin Store"></a>
-  <img src="https://img.shields.io/badge/Craft%20CMS-5.x-E5422B.svg" alt="Craft CMS 5.x">
+  <img src="https://img.shields.io/badge/Craft%20CMS-5.3%2B-E5422B.svg" alt="Craft CMS 5.3+">
   <img src="https://img.shields.io/badge/PHP-8.2%2B-777BB4.svg" alt="PHP 8.2+">
-  <img src="https://img.shields.io/badge/edition-Free-0EA5E9.svg" alt="Free edition">
   <img src="https://img.shields.io/badge/license-MIT-0F172A.svg" alt="MIT license">
 </p>
 
 ---
 
-**Link Migrator** gives Craft teams one guided command to move from [Verbb Hyper](https://plugins.craftcms.com/hyper) or [Typed Link Field](https://plugins.craftcms.com/typedlinkfield) to Craft's native Link field. It checks your fields, adds native fields beside them, copies and verifies the content, lists the template lines that need a change, and switches over when everything is ready.
+Does your Craft 5 site use [Verbb Hyper](https://plugins.craftcms.com/hyper) or [Typed Link Field](https://plugins.craftcms.com/typedlinkfield), and do you want to use Craft's built-in Link field instead? Link Migrator adds the new fields, copies the links into them, and removes the old fields from your entry forms.
 
-The original Hyper fields and values remain intact throughout the migration. Nothing is written without your confirmation, and every write leaves a report. For scripts and CI, each stage is also available as a separate command.
+You run one command in a terminal:
 
-Link Migrator is an independent product and is not affiliated with Verbb. Hyper is a plugin by Verbb.
+```bash
+php craft link-migrator
+```
 
-## Features
+It explains every step and asks before it changes anything. Your templates can keep using the same field handles, such as `entry.ctaLink`. The old fields are never deleted for you.
 
-- **One command**: `php craft link-migrator` asks before each step, and continues where you left off.
-- **Keep your template handles**: `entry.ctaLink` keeps working after the switch, now with the native link.
-- **CLI only**: use the guide in a terminal, or the separate commands in CI and deployment scripts.
-- **Audit before writing**: inspect Hyper and Typed Link fields, supported mappings, lossy cases, and template API mismatches.
-- **Keep source data intact**: prepare parallel native Link fields instead of replacing Hyper fields in place.
-- **Migrate safely**: process content in batches, resume interrupted runs, and optionally back up each source value.
-- **Verify before cutover**: re-read migrated content and refuse finalization while non-empty source values remain unverified.
-- **Review template impact**: find common Hyper- and Typed-Link-only properties and methods that need updating.
-- **Track every run**: write human-readable logs and JSON reports to Craft's runtime storage.
-- **Automate safely**: use dry runs, explicit write confirmation, and reports in deployment scripts.
+Link Migrator is free.
 
-## Requirements
+## Before you start
 
-- PHP 8.2+
-- Craft CMS 5.3+
-- Each source plugin installed and enabled until preparation, content migration, and finalization are complete
-- Craft CMS 5.6+ recommended for the full native Link advanced-field set
+- You need Craft 5.3 or later and PHP 8.2 or later. Craft 5.6 or later is better: older versions have no place for things like a link's title, class or `rel`.
+- Keep Hyper or Typed Link Field installed and enabled until every field is switched over in every environment.
+- Back up your database and commit `config/project`. The guide also offers a database backup before it changes anything.
+- Try it on a copy of your site first. The whole migration was tested with Hyper 2.3.19 and 3.4.0. Typed Link Field has only been covered by unit tests, not by a complete migration.
 
-## Installation
+## Install
 
-Install Link Migrator from the Craft Plugin Store or use Composer:
+Install Link Migrator from the Plugin Store, or with Composer:
 
 ```bash
 composer require luremo/craft-link-migrator
 php craft plugin/install link-migrator
 ```
 
-Link Migrator is free to use, with every feature included and no edition split.
+## Migrate your site
 
-## Migrate a Site
-
-Keep Hyper or Typed Link Field installed and commit your current `config/project`. Then run:
+Run the guide where you normally edit fields, usually on your own computer:
 
 ```bash
 php craft link-migrator
 ```
 
-The guide goes through five steps. It explains each one and asks before it writes anything:
+It starts like this:
 
-1. **Check**: shows each source field and what still has to happen to it.
-2. **Add the native fields**: places a native Link field beside each source field. It offers a database backup before the first change. Editors keep using the source field until the switch; the native one is labeled “new, not in use yet”.
-3. **Copy the content**: shows how many links it will copy, copies them, and reads every one back. Links that cannot be copied are listed with the entry and a link to edit it.
-4. **Check your templates**: lists the lines that use something a native link does not have.
-5. **Switch over**: removes the source fields from the field layouts. The native field takes over the old handle, so `entry.ctaLink` keeps working. If your templates already use `entry.ctaLinkNative`, that handle stays instead.
+```text
+1 of 5  Check
+  ctaLink (Hyper): needs a native field
+  socialLinks (Hyper): cannot be migrated. Hyper field allows multiple links; Craft native Link is single-value.
 
-You can stop at any question and run the same command again later. It works out from the site itself where you left off. A field with links that cannot be copied does not hold up the other fields.
+2 of 5  Add the native fields
+  ctaLink  →  ctaLinkNative
+Each native field is placed next to its source field. Nothing is removed, and your templates keep working.
+Editors keep using the source field until the switch. The native one is labeled “new, not in use yet”.
 
-Use `--field=ctaLink` to migrate one field. Without an interactive terminal, the command changes nothing and only shows how far each field is.
-
-### More than one environment
-
-Fields are changed in one environment, usually your local one, and content is copied in each of them. The guide recognizes which of the two it is in.
-
-1. Locally, run `php craft link-migrator`. After the content is copied, answer `todo` when it asks about other environments. Commit `config/project` and deploy it. Leave your templates as they are.
-2. In every other environment, run `php craft project-config/apply` and then `php craft link-migrator`, until it says that the environment is ready.
-3. Locally, run `php craft link-migrator` again and answer `done`. Change your templates and switch over.
-4. Commit `config/project` together with the template changes, deploy, and run `php craft project-config/apply`.
-
-Do not deploy the switch before the content is copied everywhere. If that happens, the guide reports it in the environment that was too late and explains how to go back.
-
-## Separate Commands for Scripts and CI
-
-The guide uses the same steps as these commands, so you can combine them. Back up the database and project config first, and inspect each generated report before proceeding.
-
-```bash
-# 1. Audit is read-only. Fix or explicitly accept anything in its report.
-php craft link-migrator/migrate/audit
-php craft link-migrator/migrate/mismatches
-
-# 2. Preview, then create native Link fields beside the source fields.
-php craft link-migrator/migrate/prepare-fields --dry-run=1
-php craft link-migrator/migrate/prepare-fields --force=1
-
-# 3. Preview, then copy and verify content. Backups are written only by
-#    the non-dry run.
-php craft link-migrator/migrate/content --dry-run=1
-php craft link-migrator/migrate/content --force=1 --create-backup=1 --batch-size=100
-php craft link-migrator/migrate/status
-
-# 4. Update templates for native Link values, then scan again. A non-zero
-#    exit from mismatches means potential changes were found and must be reviewed.
-php craft link-migrator/migrate/mismatches
-
-# 5. Preview, then remove source fields from layouts.
-php craft link-migrator/migrate/finalize --dry-run=1
-php craft link-migrator/migrate/finalize --force=1 --acknowledge-mismatches=1 --keep-handles=1
+Add these fields now? (yes|no) [no]:
 ```
 
-`audit`, `status`, and `mismatches` do not change fields, content, or migration mappings. `mismatches` intentionally exits non-zero when it finds potential source Link API usage. Every non-dry-run write command requires `--force=1`; `finalize` additionally requires `--acknowledge-mismatches=1` when the scanner finds mismatches. A successful `content` run can still return non-zero for warnings, so resolve its report before finalizing.
+The *source field* is your Hyper or Typed Link field. The *native field* is the Craft Link field that replaces it.
 
-A link to a deleted element does not hold up the migration. It is copied with its text and has no URL, just like the source link. The report counts these links under `deadLinks`. Check `entry.ctaLink.url` in your templates before you show the link, because `.label` still returns the text.
+1. **Check.** The guide lists your link fields and says what each one needs.
+2. **Add the native fields.** Each source field gets a native field next to it. Editors keep using the source field for now.
+3. **Copy the content.** The guide copies the links and reads each copy back to check it. It lists the links that need your attention, and where to find them.
+4. **Check your templates.** The guide lists the lines that use something a native link does not have, and what to write instead.
+5. **Switch over.** The source fields leave the entry forms. The native fields take over their handles.
 
-With `--keep-handles=1`, `finalize` gives each native field the handle of its source field in the field layouts, as the guide does. Without it, templates must change from `entry.ctaLink` to `entry.ctaLinkNative`. The mismatch scanner does not report that change.
+You can stop at any question and run the same command again later. It continues where you left off. To migrate one field at a time, add its handle: `php craft link-migrator --field=ctaLink`.
 
-### Migrate one field
+### Clean up
 
-Pass the source Hyper field handle to every stage:
+1. Check the pages that show links.
+2. Commit `config/project` together with your template changes.
+3. When everything works everywhere, delete the old fields under **Settings → Fields**. This cannot be undone, so keep a database backup.
+4. Uninstall Hyper or Typed Link Field once none of your fields use it, and then Link Migrator.
 
-```bash
-php craft link-migrator/migrate/audit --field=ctaLink
-php craft link-migrator/migrate/prepare-fields --field=ctaLink --force=1
-php craft link-migrator/migrate/content --field=ctaLink --force=1 --create-backup=1
-php craft link-migrator/migrate/status --field=ctaLink
-php craft link-migrator/migrate/finalize --field=ctaLink --force=1 --acknowledge-mismatches=1 --keep-handles=1
-```
+## Staging and production
 
-### Multi-environment deployment
+Does your site also run somewhere else? The new fields travel with your project config, but every environment has its own content. So the links must be copied in each environment **before** you switch over.
 
-`prepare-fields` and `finalize` change field definitions and layouts, so run them only in the environment that authors project config. Commit and deploy the resulting project-config changes. Content and the plugin's mapping state are database data, so run `adopt-prepared` and `content` in every deployed environment.
+1. **Where you edit fields:** run `php craft link-migrator`. After copying, it asks about other environments. Answer `todo`.
+2. **Deploy:** commit `config/project`, `composer.json` and `composer.lock`, and deploy them. Do not change your templates yet.
+3. **In every other environment:** run these commands until the guide says `This environment is ready`.
 
-```bash
-# 1. In the project-config authoring environment: prepare fields and migrate
-#    its local content. Commit the generated project-config changes.
-php craft link-migrator/migrate/prepare-fields --force=1
-php craft link-migrator/migrate/content --force=1 --create-backup=1
-php craft link-migrator/migrate/status
+   ```bash
+   php craft project-config/apply
+   php craft link-migrator
+   ```
 
-# 2. First deploy: apply the prepared-field project config everywhere, but
-#    keep templates rendering Hyper fields. On each downstream environment:
-php craft project-config/apply
-php craft link-migrator/migrate/adopt-prepared --dry-run=1
-php craft link-migrator/migrate/adopt-prepared --force=1
-php craft link-migrator/migrate/content --dry-run=1
-php craft link-migrator/migrate/content --force=1 --create-backup=1
-php craft link-migrator/migrate/status
+   If fields can be changed there too (`allowAdminChanges` is on), the guide asks about other environments instead. Its content is copied by then, so answer `todo` to stop.
+4. **Where you edit fields:** run `php craft link-migrator` again and answer `done`. Change your templates and switch over.
+5. **In every other environment:** just before you deploy the switch, run `php craft link-migrator` once more. This copies links that editors changed in the meantime. Ask them not to edit links until the deploy is done.
+6. **Deploy the switch:** commit `config/project` together with your template changes, deploy them, and run `php craft project-config/apply`.
 
-# 3. Only after every environment's content is verified: update templates in
-#    the authoring environment, then finalize and commit its project config.
-php craft link-migrator/migrate/mismatches
-php craft link-migrator/migrate/finalize --dry-run=1
-php craft link-migrator/migrate/finalize --force=1 --acknowledge-mismatches=1 --keep-handles=1
+> [!WARNING]
+> If you deploy the switch before the links are copied, the guide marks those fields “too early”. Do not edit content in that environment: saving an entry drops its old link. Deploy the previous project config again, run the guide there, and only then deploy the switch.
 
-# 4. Second deploy: deploy the finalized project config and native-Link
-#    template changes together.
-php craft project-config/apply
-```
+## What does not move by itself
 
-`adopt-prepared` records the mapping for a deployed native field without changing fields or layouts, so it can run where `allowAdminChanges` is disabled. It expects `<sourceHandle>Native`; use `--field` and `--target` for a different handle. Do not deploy the final layout change until content is verified everywhere: project-config application cannot perform that per-environment verification for you.
+URL, entry, asset, category, email and phone links move with their text and settings, as far as your Craft version supports them. These cases need your attention:
 
-## How the Migration Works
-
-| Stage | What it does | Writes data? |
-| --- | --- | :---: |
-| `audit` | Discovers Hyper and Typed Link Field sources, mapping support, code references, and likely API mismatches. | No |
-| `prepare-fields` | Creates native Link fields, places them beside their source fields in layouts, and records the mappings. | Yes |
-| `adopt-prepared` | Records mappings for native Link fields that arrived through deployed project config, without creating fields. | Plugin state only |
-| `content` | Copies supported values into prepared native fields and verifies saved values. | Yes |
-| `status` | Shows each field's phase, target handle, and migration counters. | No |
-| `finalize` | Reconciles live content, then removes source fields from layouts when every value is ready. | Yes |
-
-`prepare-fields`, `adopt-prepared`, `content`, and `finalize` refuse CLI writes unless `--force=1` is present. `prepare-fields` and `finalize` write field layouts to the project config as well as the database, so they need an environment where `allowAdminChanges` is enabled. If template mismatches are found, finalization also requires `--acknowledge-mismatches=1` after you have reviewed and accepted the template impact. Dry runs do not write field mappings, migration state, project config, or content.
-
-Finalization does not delete source fields. It removes them from field layouts and leaves the prepared native Link fields in place. The old values stay in the database until the content of an entry is edited, because Craft then drops the values of fields that are no longer in its layout. Use your database backup if you need them after that.
-
-## Supported Mappings
-
-Typed Link Field support applies when its plugin is installed and enabled: `url`, `email`, `tel`, `entry`, `asset`, and `category` migrate to their matching native Link types. Typed `custom` values migrate as native URLs only when the custom type is enabled and the prepared native URL configuration accepts the normalized value. Root-relative URLs, anchors, and custom schemes are enabled only when Typed Link has custom validation disabled and the installed Craft version supports the matching setting; stale disabled custom settings never broaden native input. Missing query prefixes normalize to `?`, while an unrepresentable suffix is stripped without discarding the link. Custom/default text, target, automatic `noopener noreferrer`, title, ARIA label, query suffixes, and valid element-source restrictions are retained where the prepared target supports them. Typed Link's custom-text required/max-length constraints have no native equivalent and are reported as lossy. Stripped attributes produce per-element warnings and optional backups, and block readiness. Unknown enabled types, explicit-empty element sources, and entirely stale element-source restrictions refuse prepare rather than broadening access. `site`, `user`, Commerce/event, and other registered Typed Link types are skipped with their complete hydrated source payload retained in an optional backup.
-
-| Hyper type | Native Link type | Support |
+| What you have | What happens | What you can do |
 | --- | --- | --- |
-| URL | URL | Full |
-| Entry | Entry | Full |
-| Asset | Asset | Full |
-| Category | Category | Full |
-| Email | Email | Full |
-| Phone | Phone (`tel`) | Full |
-| Custom or plugin type | URL when a scalar URL is available | Partial; review required |
+| A field that allows multiple links | The field is skipped. Craft's Link field holds one link. | Rebuild it yourself, for example as a Matrix field with a Link field in it. Or keep the source plugin installed. |
+| A field that is used more than once in the same field layout | The field is skipped. | Give each place its own field first. |
+| Links to users, sites or products, embeds, SMS links and link types from other plugins | They hold up their field. A field that only allows such types is skipped. A Typed Link field is skipped if it allows any of them. | Replace the link with a supported type, such as URL. In a Typed Link field, also turn off the other types in the field settings. |
+| Hyper links with custom fields | They hold up their field, even if the custom fields are empty. | Store the data somewhere else, and replace the link with one of a link type without custom fields. |
+| Hyper links with custom attributes, such as `data-track` | They hold up their field, except in old revisions. There, the attributes are missing if someone restores the revision. | Add the attributes in your template if you need them, and remove them from the link. |
+| Links with a text but no destination, such as Hyper's Passive type | They count as empty. **The text is not copied, and the guide does not report it.** | Look for these yourself before you switch over, and store the text in another field. |
+| Links to something that was deleted | They are copied with their text and lead nowhere, as before. | Repair them now or later. |
 
-The migration also carries over label/text, target/new-tab behavior, URL suffix, title, ARIA label, class, ID, and `rel` where the installed Craft version supports them. Hyper custom attributes named `title`, `aria-label`, `class`, `id`, `rel`, `target` (only `_blank`) or `download` move to the matching native setting; for `download`, enable **Download** under the Advanced Fields of the native field first. Prepared target handles default to `<sourceHandle>Native`.
+“Holds up” means that the field cannot be switched over until you fix the link and run the guide again. Your other fields can go ahead.
 
-### Unsupported or lossy cases
-
-- Hyper fields that allow multiple links
-- Fields that are used more than once in the same field layout
-- Embed-only data
-- SMS links, because Craft's native Link field has no SMS type
-- User, site, or plugin-specific link types without a native equivalent
-- Custom fields attached to Hyper link types
-- Other custom attributes on Hyper links, such as `data-*`, and values that Craft would change, such as the class `md:flex`. The link is copied and the attributes are reported by name. They hold up `finalize` until you remove them from the Hyper link. In old revisions they do not: the report lists those links under `revisionLosses`, and the attributes are missing if someone restores such a revision
-
-Unsupported values are skipped and reported. Custom link data is included in optional backups but is not converted into native Link data.
-
-## Template Impact
-
-Source and native Link values do not expose the same Twig and PHP APIs. Run the scanner before finalizing:
+If the link is in an old revision, you cannot edit it. If you do not need any of your old revisions, back up the database and delete them all:
 
 ```bash
-php craft link-migrator/migrate/mismatches
+php craft utils/prune-revisions --max-revisions=0
 ```
 
-The command exits non-zero when it finds likely mismatches, making it useful in CI and deployment checklists. Source-only API names are scoped to audited field handles and simple Twig/PHP aliases, so unrelated application methods do not block finalization. Native no-argument `getLink()`, `getElement()`, and `getUrl()` calls are left alone.
+## Change your templates
 
-An empty native link is `null`, while Hyper returns an object. Where a link can be empty, use `{% if entry.ctaLink.url ?? null %}` around it.
+Most templates need few changes, because the native fields take over the old handles. If your templates already use a new handle, such as `entry.ctaLinkNative`, that one stays instead. The guide shows which lines to change. Make those changes together with the switch, because the pages need both.
 
-Common changes include:
+An empty native link is `null`, so check for a URL wherever a link can be empty:
 
-| Source API | Native Link |
-| --- | --- |
-| `.text` or `.linkText` | Usually `.label`; review source fallback behaviour |
-| `linkValue` | `.value` or `.url` |
-| Typed Link `customText` | `.label` |
-| Typed Link `getCustomText()`, `getDefaultText()`, `getText()`, `getIntrinsicText()` | Review custom/intrinsic/default/fallback precedence explicitly; `.label` is not always equivalent |
-| Typed Link `customQuery` | `.urlSuffix` |
-| Typed Link `linkedId`, `linkedTitle`, `linkedUrl` | `.element`, `.value`, `.label`, or `.url` as appropriate |
-| Typed Link `linkedSiteId`, `getSiteId()`, cross-site helpers | `.element.siteId`; the link keeps pointing to the same site |
-| `getElement()` | `.element`; remove Typed Link’s `ignoreStatus` argument |
-| `hasElement()` | Check `.element` directly |
-| Typed Link `getRawLinkAttributes()` / `getLinkAttributes()` | `.attributes` on Craft 5.9+, or map attributes manually; merge passed overrides explicitly |
-| Typed Link `getUrl(options)` | `.url`, with URL modifications handled explicitly |
-| Typed Link setting and empty-state helpers, including Twig getter properties | Read the native value/owner element directly |
-| Hyper link classes | Short type handles such as `entry`, `asset`, or `url` |
-| `getLink()` with source-specific arguments, `getHtml()`, `getData()` | Render or map explicitly |
-
-The scanner is a guide, not proof that every integration is compatible. GraphQL output also changes, so review template integrations before migrating production content.
-
-## Reports, Backups, and State
-
-Audit, mismatch, prepare, content, and finalize runs each write a JSON report and log file to:
-
-```text
-storage/runtime/link-migrator/
+```twig
+{% if entry.ctaLink.url ?? null %}
+  <a href="{{ entry.ctaLink.url }}">{{ entry.ctaLink.label }}</a>
+{% endif %}
 ```
 
-With `--create-backup=1`, content migration writes per-element source payloads to:
+The guide scans your `templates`, `modules`, `src` and `config` folders. It cannot find everything, so test your pages as well. GraphQL output also changes: check your queries yourself. The [template reference](docs/REFERENCE.md#template-changes) lists the common changes.
 
-```text
-storage/runtime/link-migrator/backups/
-```
+## Go back
 
-Resumable per-element state is stored in `{{%linkmigrator_migrations}}`. Prepared source-to-target mappings are stored in `{{%linkmigrator_fieldmappings}}` only after `prepare-fields` or `adopt-prepared` writes them. Audit and status remain read-only.
+- **Before the switch:** your site still uses the source fields. You can stop here, or delete the native fields.
+- **After the switch:** there is no undo command. Restore the database backup from before the switch, together with the `config/project` and templates from that moment. Content that was edited after the backup is lost.
 
-Use the informational summary at any time:
+Do not count on the old values without a backup. They stay in the database after the switch, but Craft drops them from an entry as soon as someone saves it.
 
-```bash
-php craft link-migrator/migrate/rollback-info
-```
+## Scripts and CI
 
-This reports migrated, skipped, warning, error, and backup counts. It does not restore content automatically.
-
-## Safety Checklist
-
-- Back up the database and project config before every non-dry run.
-- Review audit warnings, unsupported fields, and mismatch results before continuing.
-- Keep Hyper or Typed Link Field installed and enabled until reports are clean, templates are updated, and finalization has succeeded.
-- Run content migration in each environment because Craft content is environment-specific.
-- Verify the site and templates before removing Hyper from the project.
+Without an interactive terminal, the guide changes nothing and only shows how far each field is. For scripts there are separate commands that each do one step. See the [reference](docs/REFERENCE.md) for these commands, their options, and the reports and backups they write.
 
 ## Support
 
-- **Bug reports:** [GitHub Issues](https://github.com/LuremoDigital/Link-migration/issues). Include Craft, PHP, source-plugin versions, and the relevant JSON report.
-- **Changelog:** [CHANGELOG.md](CHANGELOG.md)
-- **Template migration guide:** [docs/TEMPLATE-IMPACT.md](docs/TEMPLATE-IMPACT.md)
-- **Plugin Store description:** [docs/plugin-store-description.md](docs/plugin-store-description.md)
+- [Report a bug](https://github.com/LuremoDigital/Link-migration/issues). Include your Craft, PHP and source plugin versions, and the JSON report from `storage/runtime/link-migrator/`. Reports can contain content from your site, so check them before you share them.
+- [Changelog](CHANGELOG.md)
 
-## License
-
-Link Migrator is released under the [MIT License](LICENSE.txt).
+Link Migrator is released under the [MIT License](LICENSE.txt). It is not affiliated with Verbb, which makes Hyper, or with the makers of Typed Link Field.
 
 <p align="center">Built by <a href="https://github.com/LuremoDigital">Luremo</a> for the Craft CMS community.</p>
