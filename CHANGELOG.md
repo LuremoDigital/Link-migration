@@ -40,14 +40,19 @@
 - The warning for SMS links no longer says that Craft has no SMS link type. Craft has one since 5.7, but Link Migrator does not convert SMS links.
 - `mismatches` and the guide now name `tel` instead of `phone` as the native type for Hyper phone links.
 - `content` now copies a link again when only its text, new-tab setting or another attribute changed in the source field, and `finalize` checks these too. Before, both only compared the type and destination, so such a change was lost without a warning. Changes made by hand in the native field before the switch are replaced by the source link.
-- A Hyper link that is cleared after it was copied is now cleared in the native field as well. Before, the old link came back after the switch. For Typed Link, `content` gives a warning instead. A native link that was filled in by hand is left alone.
+- A Hyper link that is cleared after it was copied is now cleared in the native field as well. Before, the old link came back after the switch. For Typed Link, `content` gives a warning instead. A native link that was filled in by hand is left alone. So is one whose source value is gone because the entry was saved while the source field was not in its layout.
 - A Hyper text, new-tab setting, URL suffix or class that the native field cannot store now gives a warning. Before, only the title, ARIA label and custom attributes did, and the rest was dropped without one.
 - A link to a draft is now copied as a link to its published element. Before, the native link had no URL.
+- Hyper fields are now also found while Hyper is disabled or not installed. Before, the audit found no fields then, as if everything was finished.
+- Publishing an older draft no longer puts its copied link over a newer link in the entry. Drafts only count the native link as changed when their source link was changed.
 - A native field is now recognized by its UID. Before, another field that got the handle of a deleted native field could be filled with links.
+- A native field that you renamed to the handle of its deleted source field is no longer taken for a source field. Before, migrating it again replaced it with a new, empty field in the layouts.
+- When `prepare-fields` fails on a field layout, running it again continues with the same native field. Before, it added a second one, such as `ctaLinkNative2`.
 - A Hyper link with an empty destination and no text is now treated as empty, instead of giving a warning. This includes the `[null]` that Hyper 2 stores when an editor clears an entry, asset or category link.
 - A field no longer counts as ready when a later `content` run fails.
 - A field that is also used inside the links of a Hyper field, or inside the blocks of a Vizy field, is now reported by the audit as unsupported. Before, `content` did not find the links stored there, called the field ready, and `finalize` removed it.
 - `finalize` now checks every field layout before it saves the first one, so an invalid layout no longer leaves a field switched over in only some of its layouts.
+- `finalize` checks a field again when its source field is back in a field layout after the switch. Before, it reported such a field as finalized without looking at its links.
 - A dry run of `content` now counts links that can only be copied in part as warnings, also when they were copied before. Like a real run, it then returns a non-zero exit code.
 - On multi-site installs, the first `migrate/content` no longer reports “Native Link target does not match the current Hyper value” for revisions that Craft creates during the run.
 
