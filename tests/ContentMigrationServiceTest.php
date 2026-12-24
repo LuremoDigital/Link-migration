@@ -392,6 +392,63 @@ final class ContentMigrationServiceTest extends TestCase
         ];
     }
 
+    #[DataProvider('changeMarks')]
+    public function testOnlyKeepsTheChangeMarkInDraftsThatChangedTheLink(int $marks, bool $isDerivative, array $modifiedFields): void
+    {
+        $db = new \craft\db\Connection(['dsn' => 'sqlite::memory:']);
+        $db->createCommand('CREATE TABLE changedfields (elementId INTEGER, siteId INTEGER, fieldId INTEGER)')->execute();
+        // Marks of another field, element and site.
+        $db->createCommand('INSERT INTO changedfields VALUES (5, 1, 8), (6, 1, 7), (5, 2, 7)')->execute();
+        Craft::$app = new class($db) extends \yii\base\Component {
+            public function __construct(private readonly \craft\db\Connection $db)
+            {
+                parent::__construct();
+            }
+
+            public function getDb(): \craft\db\Connection
+            {
+                return $this->db;
+            }
+
+            public function getElements(): self
+            {
+                return $this;
+            }
+
+            public function getRevisions(): self
+            {
+                return $this;
+            }
+
+            public function saveElement(ElementInterface $element): bool
+            {
+                TestCase::assertFalse($element->resaving, 'Craft would save the source value again.');
+                $this->db->createCommand('INSERT INTO changedfields VALUES (5, 1, 7)')->execute();
+
+                return true;
+            }
+        };
+        $element = $this->createMock(\craft\elements\Entry::class);
+        $element->id = 5;
+        $element->siteId = 1;
+        $element->method('getIsDerivative')->willReturn($isDerivative);
+        $element->method('getModifiedFields')->willReturn($modifiedFields);
+
+        $method = new \ReflectionMethod(ContentMigrationService::class, 'saveNativeLink');
+        self::assertTrue($method->invoke(new ContentMigrationService(), $element, 'cta', new Link(['id' => 7, 'handle' => 'ctaNative']), null));
+        self::assertSame(3 + $marks, (int)$db->createCommand('SELECT COUNT(*) FROM changedfields')->queryScalar());
+    }
+
+    public static function changeMarks(): array
+    {
+        return [
+            'draft with another change' => [0, true, ['title']],
+            'draft with a changed source link' => [1, true, ['cta']],
+            'draft with a changed native link' => [1, true, ['ctaNative']],
+            'entry' => [1, false, []],
+        ];
+    }
+
     private function nativeField(array $config = []): Link
     {
         return new Link($config + [

@@ -38,6 +38,7 @@
 - A Hyper link that is cleared after it was copied is now cleared in the native field as well. Before, the old link came back after the switch. For Typed Link, `content` gives a warning instead. A native link that was filled in by hand is left alone. So is one whose source value is gone because the entry was saved while the source field was not in its layout.
 - A Hyper text, new-tab setting, URL suffix or class that the native field cannot store now gives a warning. Before, only the title, ARIA label and custom attributes did, and the rest was dropped without one.
 - A link to a draft is now copied as a link to its published element. Before, the native link had no URL.
+- Publishing an older draft no longer puts its copied link over a newer link in the entry. Drafts only count the native link as changed when their source link was changed.
 - `content` works on Craft versions before 5.9.5 again. There, every URL, email and phone link failed with “Call to private method craft\fields\Link::types()”.
 - A native field is now recognized by its UID. Before, another field that got the handle of a deleted native field could be filled with links.
 - A native field that you renamed to the handle of its deleted source field is no longer taken for a source field. Before, migrating it again replaced it with a new, empty field in the layouts.
