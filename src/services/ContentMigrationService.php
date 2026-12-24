@@ -104,8 +104,8 @@ class ContentMigrationService extends Component
             $fieldHadWarnings = false;
             $queries = $this->buildElementQueries($fieldAudit->containers);
             if (empty($options['dryRun'])) {
-                // The first save of an entry without revisions makes Craft store one of all its sites,
-                // including the ones this run has not reached yet. Migrate those last.
+                // The first save of an entry without revisions makes Craft store one of all its sites
+                // (before Craft 5.6, every save does), including the ones this run has not reached yet. Migrate those last.
                 $lastElementId = (int)(new Query())->from(['{{%elements}}'])->max('[[id]]');
                 array_push($queries, ...$this->buildElementQueries($fieldAudit->containers, $lastElementId));
             }
@@ -753,7 +753,7 @@ class ContentMigrationService extends Component
     private function saveNativeValue(ElementInterface $element): bool
     {
         // Craft leaves native links to deleted elements out of new revisions. It only skips a revision
-        // if the element already has one.
+        // if the element already has one. Before 5.6 it ignores this, but keeps those links.
         $skipRevision = static function(RevisionEvent $event): void {
             $event->handled = true;
         };

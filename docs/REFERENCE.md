@@ -147,7 +147,8 @@ Other attributes, and values that Craft would change, such as the class `md:flex
 
 ### Typed Link Field
 
-- When a linked element is deleted for good, Typed Link only keeps the text of the link. That is a link without a destination, as described above. In the Control Panel the field then looks empty. Choose a new destination, or save the entry to clear the text.
+- When a linked element is deleted for good, Typed Link only keeps the text of the link. That is a link without a destination, as described above. In the Control Panel the field then looks empty. Choose a new destination, or save the entry to clear the text. If the element cache of the field is on, the old address can be left too. Then the link holds up the field in old revisions as well.
+- Typed Link has no URL for a link to an element that is disabled, pending or expired. The `.url` of a native link does have one. Where such links must stay hidden, use `getUrl(false)` on Craft 5.10 or later, or check `.element.status`.
 - If the field does not allow links to other sites, each link points to the site of its own entry, as in Typed Link.
 - The default text of the field becomes the label of links without a text of their own.
 - Custom query strings become the URL suffix, with a `?` in front if it was missing.
