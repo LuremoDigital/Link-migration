@@ -44,6 +44,7 @@
 - A Hyper link with an empty destination and no text is now treated as empty, instead of giving a warning.
 - A field no longer counts as ready when a later `content` run fails.
 - `finalize` now checks every field layout before it saves the first one, so an invalid layout no longer leaves a field switched over in only some of its layouts.
+- `finalize` checks a field again when its source field is back in a field layout after the switch. Before, it reported such a field as finalized without looking at its links.
 - A dry run of `content` now counts links that can only be copied in part as warnings, also when they were copied before. Like a real run, it then returns a non-zero exit code.
 - On multi-site installs, the first `migrate/content` no longer reports “Native Link target does not match the current Hyper value” for revisions that Craft creates during the run.
 
