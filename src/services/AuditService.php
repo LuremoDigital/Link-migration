@@ -361,10 +361,6 @@ class AuditService extends Component
             $fieldsByHandle[$audit->handle] = $audit;
         }
 
-        foreach ($this->recoverMigratedLinkFields($fieldHandle, array_keys($fieldsByHandle)) as $audit) {
-            $fieldsByHandle[$audit->handle] = $audit;
-        }
-
         $result->fields = array_values($fieldsByHandle);
 
         $result->codeReferences = $this->findCodeReferences();
@@ -588,95 +584,6 @@ class AuditService extends Component
         }
 
         return $containers;
-    }
-
-    /**
-     * @return FieldAudit[]
-     */
-    private function recoverMigratedLinkFields(?string $fieldHandle, array $existingHandles): array
-    {
-        $baseDir = Craft::getAlias('@storage/runtime/link-migrator');
-        if (!$baseDir || !is_dir($baseDir)) {
-            return [];
-        }
-
-        $reports = glob($baseDir . DIRECTORY_SEPARATOR . '*-fields.json') ?: [];
-        rsort($reports, SORT_STRING);
-
-        $recovered = [];
-        foreach ($reports as $reportPath) {
-            $payload = json_decode((string)file_get_contents($reportPath), true);
-            if (!is_array($payload)) {
-                continue;
-            }
-
-            foreach (($payload['migrated'] ?? []) as $item) {
-                $handle = $item['field'] ?? null;
-                if (!is_string($handle) || $handle === '') {
-                    continue;
-                }
-
-                if ($fieldHandle && $handle !== $fieldHandle) {
-                    continue;
-                }
-
-                if (in_array($handle, $existingHandles, true)) {
-                    continue;
-                }
-
-                if (isset($recovered[$handle])) {
-                    continue;
-                }
-
-                $field = $this->findFieldByHandle($handle);
-                if (!$field || !$field instanceof Link) {
-                    continue;
-                }
-
-                $mapping = new MappingDecision([
-                    'status' => (string)($item['status'] ?? MappingDecision::STATUS_PARTIAL),
-                    'craftLinkTypes' => $field->types,
-                    'advancedFields' => $this->nativeAdvancedFields($field),
-                ]);
-
-                $audit = new FieldAudit([
-                    'fieldId' => (int)$field->id,
-                    'uid' => (string)$field->uid,
-                    'handle' => (string)$field->handle,
-                    'name' => (string)$field->name,
-                    'multi' => false,
-                    'allowedHyperTypes' => $field->types,
-                    'containers' => $this->discoverContainers($field),
-                    'rawSettings' => method_exists($field, 'getSettings') ? $field->getSettings() : [],
-                ]);
-                $audit->mapping = $mapping;
-                $audit->warnings = $mapping->warnings;
-
-                $recovered[$handle] = $audit;
-            }
-        }
-
-        return array_values($recovered);
-    }
-
-    private function nativeAdvancedFields(object $field): array
-    {
-        if (property_exists($field, 'advancedFields')) {
-            return (array)$field->advancedFields;
-        }
-
-        return property_exists($field, 'showTargetField') && $field->showTargetField ? ['target'] : [];
-    }
-
-    private function findFieldByHandle(string $handle): ?object
-    {
-        foreach (Craft::$app->getFields()->getAllFields(false) as $field) {
-            if ((string)$field->handle === $handle) {
-                return $field;
-            }
-        }
-
-        return null;
     }
 
     private function findCodeReferences(): array

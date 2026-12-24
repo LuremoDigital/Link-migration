@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace luremo\linkmigrator\tests;
 
 use Craft;
+use craft\fields\Link;
 use luremo\linkmigrator\services\AuditService;
 use PHPUnit\Framework\TestCase;
+use yii\db\Connection;
 
 final class AuditServiceTest extends TestCase
 {
@@ -498,11 +500,54 @@ PHP,
         self::assertSame(['url'], $this->extractLinkTypes($resolved));
     }
 
-    public function testMissingAdvancedFieldsCapabilityIsSafe(): void
+    public function testANativeFieldWithTheOldHandleIsNotASourceField(): void
     {
-        $method = new \ReflectionMethod(AuditService::class, 'nativeAdvancedFields');
+        $storage = sys_get_temp_dir() . '/link-migrator-' . bin2hex(random_bytes(4));
+        mkdir($storage . '/runtime/link-migrator', 0775, true);
+        $report = $storage . '/runtime/link-migrator/20260101-000000-abcd1234-prepare-fields.json';
+        file_put_contents($report, json_encode(['migrated' => [['field' => 'ctaLink', 'status' => 'supported']]]));
 
-        self::assertSame([], $method->invoke(new AuditService(), new \stdClass()));
+        $db = new Connection(['dsn' => 'sqlite::memory:']);
+        $db->createCommand('CREATE TABLE fields (id INTEGER, type TEXT, settings TEXT)')->execute();
+        $previousApp = Craft::$app;
+        $previousStorage = Craft::getAlias('@storage', false);
+        Craft::setAlias('@storage', $storage);
+        Craft::$app = new class($db) {
+            public function __construct(private readonly Connection $db)
+            {
+            }
+
+            public function getDb(): Connection
+            {
+                return $this->db;
+            }
+
+            public function getFields(): self
+            {
+                return $this;
+            }
+
+            public function getAllFields(): array
+            {
+                return [new Link(['id' => 7, 'uid' => 'native', 'handle' => 'ctaLink', 'name' => 'CTA'])];
+            }
+
+            public function findFieldUsages(): array
+            {
+                return [];
+            }
+        };
+
+        try {
+            self::assertSame([], (new AuditService())->buildAudit()->fields);
+        } finally {
+            Craft::$app = $previousApp;
+            Craft::setAlias('@storage', $previousStorage ?: null);
+            unlink($report);
+            rmdir($storage . '/runtime/link-migrator');
+            rmdir($storage . '/runtime');
+            rmdir($storage);
+        }
     }
 
     public function testRawTypedLinkSettingsPreserveExplicitEmptySources(): void
