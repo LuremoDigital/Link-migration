@@ -163,6 +163,19 @@ PHP,
         self::assertSame(['lenz\\linkfield', 'lenz\\\\linkfield', 'typedlinkfield'], $patterns);
     }
 
+    public function testMismatchScannerNamesTheNativeTypesForHyperClasses(): void
+    {
+        $replacements = array_column($this->scan([
+            'src/HyperLinks.php' => <<<'PHP'
+<?php
+use verbb\hyper\links\Phone;
+$class = 'verbb\\hyper\\links\\Phone';
+PHP,
+        ], []), 'replacement');
+
+        self::assertSame(array_fill(0, 2, 'entry, asset, category, email, tel, url'), $replacements);
+    }
+
     public function testMismatchScannerPreservesTypedLinkTextHelperSemanticsInGuidance(): void
     {
         $matches = $this->scan([

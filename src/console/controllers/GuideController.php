@@ -168,6 +168,7 @@ class GuideController extends Controller
         $preview = $service->migrate($this->auditOf($plans), ['dryRun' => true]);
 
         if ($preview->migratedCount === 0 && $this->problems($preview) === [] && $this->plansAt(FieldPlan::STEP_CONTENT) === []) {
+            $this->showRevisionTexts($preview);
             $this->success('All content is copied and up to date.');
             return null;
         }
@@ -177,6 +178,7 @@ class GuideController extends Controller
             : 'There is nothing left to copy, but the content has not been checked yet.');
         $this->showDeadLinks($preview);
         $this->showRevisionLosses($preview);
+        $this->showRevisionTexts($preview);
         $this->showProblems($preview);
 
         if (!$this->confirmWrite('Copy and check the content now?')) {
@@ -195,7 +197,11 @@ class GuideController extends Controller
             $summary .= sprintf(' %d of them are in revisions that Craft made while saving.', $result->migratedCount - $preview->migratedCount);
         }
         if ($blocked === []) {
-            $exception = $result->revisionLossCount > 0 ? ', apart from the attributes in old revisions' : '';
+            $exceptions = array_keys(array_filter([
+                'attributes' => $result->revisionLossCount,
+                'texts without a destination' => $result->revisionTextCount,
+            ]));
+            $exception = $exceptions !== [] ? ', apart from the ' . implode(' and ', $exceptions) . ' in old revisions' : '';
             $this->success(trim("$summary Every link was read back and matches its source$exception."));
             return null;
         }
@@ -531,7 +537,7 @@ class GuideController extends Controller
         }
 
         if ($isBlockedByRevision) {
-            $this->line("\n  A revision cannot be edited. If you do not need the old revisions, `php craft utils/prune-revisions` removes them.");
+            $this->line("\n  A revision cannot be edited. If you do not need the old revisions, back up the database and remove them all with `php craft utils/prune-revisions --max-revisions=0`.");
         }
         $this->line('');
     }
@@ -576,6 +582,30 @@ class GuideController extends Controller
             $this->count($result->revisionLossCount, 'link'),
             implode(', ', array_unique(array_merge(...array_column($result->revisionLosses, 'attributes')))),
         ));
+    }
+
+    private function showRevisionTexts(ContentMigrationResult $result): void
+    {
+        if ($result->revisionTextCount === 0) {
+            return;
+        }
+
+        $this->line(sprintf(
+            "\n%s in old revisions %s a text but no destination. Craft cannot store that, so the text is not copied. This does not hold up the migration, but the text is missing if someone restores such a revision:",
+            $this->count($result->revisionTextCount, 'link'),
+            $result->revisionTextCount === 1 ? 'has' : 'have',
+        ));
+
+        $texts = array_values(array_unique(array_map(
+            static fn(array $item) => "{$item['field']}: “{$item['text']}”",
+            $result->revisionTexts,
+        )));
+        foreach (array_slice($texts, 0, self::EXAMPLE_LIMIT) as $text) {
+            $this->line("    $text");
+        }
+        if (count($texts) > self::EXAMPLE_LIMIT) {
+            $this->line('    and more, see `revisionTexts` in the report');
+        }
     }
 
     private function describe(ElementInterface $element): string
