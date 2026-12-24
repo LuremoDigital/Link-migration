@@ -1165,6 +1165,19 @@ class ContentMigrationService extends Component
             ? $this->convertTypedLinkValue($value, $elementSiteId)
             : $this->convertHyperValue($value, $elementSiteId, (array)($fieldAudit->rawSettings['linkTypes'] ?? []));
 
+        // A Hyper 3 link that stores no choice follows its field. Hyper 2, which has no shared configs, does not.
+        if (
+            $fieldAudit->sourceKind === 'hyper' &&
+            $conversion['status'] === 'ok' &&
+            isset($fieldAudit->rawSettings['linkTypeConfig']) &&
+            !empty($fieldAudit->rawSettings['newWindow']) &&
+            !empty($fieldAudit->rawSettings['defaultNewWindow']) &&
+            $this->readHyperProperty($value, ['newWindow']) === null
+        ) {
+            $conversion['payload']['target'] = '_blank';
+            $conversion['summary']['target'] = '_blank';
+        }
+
         if ($fieldAudit->sourceKind === 'typed-link' && $conversion['status'] === 'ok') {
             $allowCustomText = $fieldAudit->rawSettings['allowCustomText'] ?? true;
             $defaultText = $fieldAudit->rawSettings['defaultText'] ?? '';
