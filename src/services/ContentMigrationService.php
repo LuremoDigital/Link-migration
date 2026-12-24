@@ -5,6 +5,7 @@ namespace luremo\linkmigrator\services;
 use Craft;
 use craft\base\Component;
 use craft\base\ElementInterface;
+use craft\base\NestedElementInterface;
 use craft\db\Query;
 use craft\elements\Asset;
 use craft\elements\Category;
@@ -128,6 +129,7 @@ class ContentMigrationService extends Component
                             $conversion = $this->convertSourceValue($fieldAudit, $value, $element->siteId);
                             if ($conversion['status'] === 'ok') {
                                 $conversion = $this->validateTargetPayload($conversion, $targetField, $fieldAudit->sourceKind);
+                                $conversion = $this->allowAttributeLossInRevision($conversion, $element);
                             }
                             if ($conversion['status'] === 'unsupported') {
                                 $fieldHadWarnings = true;
@@ -141,6 +143,15 @@ class ContentMigrationService extends Component
                                     'field' => $fieldAudit->handle,
                                     'elementId' => $element->id,
                                     'siteId' => $element->siteId,
+                                ]);
+                            }
+
+                            if (!empty($conversion['lostInRevision'])) {
+                                $result->addRevisionLoss([
+                                    'field' => $fieldAudit->handle,
+                                    'elementId' => $element->id,
+                                    'siteId' => $element->siteId,
+                                    'attributes' => $conversion['lostInRevision'],
                                 ]);
                             }
 
@@ -270,6 +281,7 @@ class ContentMigrationService extends Component
                                 'warnings' => [sprintf('Prepared target field `%s` is missing.', $fieldMapping->targetHandle)],
                                 'backup' => $conversion['backup'],
                             ];
+                        $conversion = $this->allowAttributeLossInRevision($conversion, $element);
                     }
                     if (
                         $conversion['status'] !== 'ok' ||
@@ -1015,10 +1027,12 @@ class ContentMigrationService extends Component
             $payload = [...$payload, ...$customPayload];
             if ($lostAttributes !== []) {
                 // Without the words "native Link field", which tell the guide that a field setting solves it.
-                $conversion['warnings'][] = sprintf(
+                $conversion['lostAttributes'] = $lostAttributes;
+                $conversion['lostAttributesWarning'] = sprintf(
                     'Craft links cannot hold these custom attributes of the Hyper link: %s. Move them to your template if you need them, remove them from the Hyper link and run the content migration again.',
                     implode(', ', $lostAttributes),
                 );
+                $conversion['warnings'][] = $conversion['lostAttributesWarning'];
             }
 
             $checkedAttributes = array_intersect_key(self::ADVANCED_FIELD_LABELS, ['title' => true, 'ariaLabel' => true, ...$customPayload]);
@@ -1084,6 +1098,32 @@ class ContentMigrationService extends Component
 
         $conversion['payload'] = $payload;
         return $conversion;
+    }
+
+    /**
+     * Nobody can edit a revision, so custom attributes that get lost there do not hold up the field.
+     * They are reported apart from the warnings.
+     */
+    private function allowAttributeLossInRevision(array $conversion, ElementInterface $element): array
+    {
+        if (!empty($conversion['lostAttributes']) && $this->rootElement($element)->getIsRevision()) {
+            $conversion['warnings'] = array_values(array_diff($conversion['warnings'], [$conversion['lostAttributesWarning']]));
+            $conversion['lostInRevision'] = $conversion['lostAttributes'];
+        }
+
+        return $conversion;
+    }
+
+    /**
+     * The element that a nested element is edited in, or the element itself.
+     */
+    public function rootElement(ElementInterface $element): ElementInterface
+    {
+        while ($element instanceof NestedElementInterface && ($owner = $element->getOwner()) !== null) {
+            $element = $owner;
+        }
+
+        return $element;
     }
 
     /**

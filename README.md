@@ -204,7 +204,7 @@ The migration also carries over label/text, target/new-tab behavior, URL suffix,
 - SMS links, because Craft's native Link field has no SMS type
 - User, site, or plugin-specific link types without a native equivalent
 - Custom fields attached to Hyper link types
-- Other custom attributes on Hyper links, such as `data-*`, and values that Craft would change, such as the class `md:flex`. The link is copied and the attributes are reported by name. They hold up `finalize` until you remove them from the Hyper link
+- Other custom attributes on Hyper links, such as `data-*`, and values that Craft would change, such as the class `md:flex`. The link is copied and the attributes are reported by name. They hold up `finalize` until you remove them from the Hyper link. In old revisions they do not: the report lists those links under `revisionLosses`, and the attributes are missing if someone restores such a revision
 
 Unsupported values are skipped and reported. Custom link data is included in optional backups but is not converted into native Link data.
 

@@ -15,12 +15,15 @@ class ContentMigrationResult extends Model
     public array $backups = [];
     /** Links to an element that no longer exists. They are copied like any other link. */
     public array $deadLinks = [];
+    /** Links in revisions that are copied without the custom attributes that Craft cannot hold. */
+    public array $revisionLosses = [];
     public int $migratedCount = 0;
     public int $skippedCount = 0;
     public int $warningCount = 0;
     public int $errorCount = 0;
     public int $backupCount = 0;
     public int $deadLinkCount = 0;
+    public int $revisionLossCount = 0;
 
     public function addMigrated(array $item): void
     {
@@ -56,6 +59,12 @@ class ContentMigrationResult extends Model
     {
         $this->deadLinkCount++;
         $this->pushSample($this->deadLinks, $item);
+    }
+
+    public function addRevisionLoss(array $item): void
+    {
+        $this->revisionLossCount++;
+        $this->pushSample($this->revisionLosses, $item);
     }
 
     public function detailLimit(): int
