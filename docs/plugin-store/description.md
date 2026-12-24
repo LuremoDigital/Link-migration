@@ -1,6 +1,6 @@
 <!--
 The Plugin Store listing. Copy it by hand into Craft Console; nothing syncs it.
-Publish it together with the first release that has the `php craft link-migrator` guide. Version 1.5.0 does not have it.
+It describes version 2.0.0. Version 1.5.0 does not have the `php craft link-migrator` guide.
 
 Short description:
 Move Hyper and Typed Link fields to Craft's own Link field with one guided command.
@@ -58,7 +58,7 @@ There are separate commands for scripts and CI, with dry runs and JSON reports.
 
 ## Requirements
 
-- Craft CMS 5.3 or later. 5.6 or later is better, because older versions cannot store a link's title, class or `rel`.
+- Craft CMS 5.5 or later. 5.6 or later is better, because older versions cannot store a link's title, class or `rel`.
 - PHP 8.2 or later.
 - Hyper or Typed Link Field, installed and enabled until every field is switched over.
 
