@@ -4,9 +4,12 @@ declare(strict_types=1);
 
 namespace luremo\linkmigrator\tests;
 
+use Craft;
+use craft\base\ElementInterface;
 use craft\fields\Link;
 use luremo\linkmigrator\models\FieldAudit;
 use luremo\linkmigrator\services\ContentMigrationService;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 final class LegacyTargetLinkFieldFixture extends Link
@@ -16,6 +19,18 @@ final class LegacyTargetLinkFieldFixture extends Link
 
 final class ContentMigrationServiceTest extends TestCase
 {
+    private mixed $previousApp;
+
+    protected function setUp(): void
+    {
+        $this->previousApp = Craft::$app;
+    }
+
+    protected function tearDown(): void
+    {
+        Craft::$app = $this->previousApp;
+    }
+
     public function testHyperUrlArrayIsNotEmpty(): void
     {
         $method = new \ReflectionMethod(ContentMigrationService::class, 'isEmptyHyperValue');
@@ -51,6 +66,529 @@ final class ContentMigrationServiceTest extends TestCase
             'type' => 'url',
             'value' => 'https://example.test',
         ], $conversion['payload']);
+    }
+
+    public function testConvertsHyper3ValuesByLinkTypeHandle(): void
+    {
+        $audit = new FieldAudit([
+            'sourceKind' => 'hyper',
+            'rawSettings' => ['linkTypes' => [
+                ['type' => 'verbb\\hyper\\links\\Url', 'handle' => 'url'],
+                ['type' => 'verbb\\hyper\\links\\Phone', 'handle' => 'phone'],
+                ['type' => 'verbb\\hyper\\links\\Email', 'handle' => 'support-address'],
+            ]],
+        ]);
+        $method = new \ReflectionMethod(ContentMigrationService::class, 'convertSourceValue');
+
+        foreach ([
+            'url' => ['url', 'https://example.test'],
+            'phone' => ['tel', '+31612345678'],
+            'support-address' => ['email', 'support@example.test'],
+        ] as $handle => [$nativeType, $linkValue]) {
+            $value = ['linkTypeHandle' => $handle, 'uid' => 'link-uid', 'linkValue' => $linkValue];
+            $conversion = $method->invoke(new ContentMigrationService(), $audit, $value, 1);
+
+            self::assertSame('ok', $conversion['status'], $handle);
+            self::assertSame(['type' => $nativeType, 'value' => $linkValue], $conversion['payload'], $handle);
+            self::assertSame([], $conversion['warnings'], $handle);
+            self::assertSame($value, $conversion['backup'], $handle);
+        }
+    }
+
+    public function testKeepsHyperTitleAndAriaLabel(): void
+    {
+        $conversion = $this->convertHyperUrlWithAttributes(new Link([
+            'types' => ['url'],
+            'advancedFields' => ['title', 'ariaLabel'],
+        ]));
+
+        self::assertSame([
+            'type' => 'url',
+            'value' => 'https://example.test',
+            'title' => 'Title text',
+            'ariaLabel' => 'Aria label',
+        ], $conversion['payload']);
+        self::assertSame([], $conversion['warnings']);
+    }
+
+    public function testWarnsWhenPreparedFieldDropsHyperAttributes(): void
+    {
+        $conversion = $this->convertHyperUrlWithAttributes(new Link([
+            'types' => ['url'],
+            'advancedFields' => ['title'],
+        ]));
+
+        self::assertSame('Title text', $conversion['payload']['title']);
+        self::assertArrayNotHasKey('ariaLabel', $conversion['payload']);
+        self::assertCount(1, $conversion['warnings']);
+        self::assertStringContainsString('ARIA Label', $conversion['warnings'][0]);
+    }
+
+    public function testWarnsWhenPreparedFieldDropsOrdinaryHyperSettings(): void
+    {
+        $service = new ContentMigrationService();
+        $conversion = (new \ReflectionMethod($service, 'convertHyperValue'))->invoke($service, [
+            'type' => 'url',
+            'linkValue' => 'https://example.test',
+            'linkText' => 'Go',
+            'newWindow' => true,
+            'urlSuffix' => '?a=1',
+            'classes' => 'md:flex',
+        ], 1);
+        $validate = new \ReflectionMethod($service, 'validateTargetPayload');
+
+        $result = $validate->invoke($service, $conversion, $this->nativeField(['showLabelField' => false, 'advancedFields' => []]), 'hyper');
+        $warnings = implode("\n", $result['warnings']);
+        foreach (['Hyper text', 'Hyper Target', 'Hyper URL Suffix', 'class'] as $lost) {
+            self::assertStringContainsString($lost, $warnings);
+        }
+        self::assertSame(['type' => 'url', 'value' => 'https://example.test'], $result['payload']);
+
+        $result = $validate->invoke($service, ['payload' => array_diff_key($conversion['payload'], ['class' => true])] + $conversion, $this->nativeField(), 'hyper');
+        self::assertSame([], $result['warnings']);
+        self::assertSame('Go', $result['payload']['label']);
+    }
+
+    public function testReportsHyperCustomAttributesWithoutANativePlace(): void
+    {
+        $conversion = $this->convertHyperUrlWithCustomAttributes([
+            ['attribute' => 'data-track', 'value' => 'cta'],
+            ['attribute' => 'hreflang', 'value' => 'nl'],
+        ]);
+
+        self::assertSame('ok', $conversion['status']);
+        self::assertSame(['type' => 'url', 'value' => 'https://example.test'], $conversion['payload']);
+        self::assertCount(1, $conversion['warnings']);
+        self::assertStringContainsString('data-track, hreflang', $conversion['warnings'][0]);
+        // The guide reads this phrase as a problem that a field setting can solve.
+        self::assertStringNotContainsString('native Link field', $conversion['warnings'][0]);
+    }
+
+    public function testEmptyHyperCustomAttributesDoNotWarn(): void
+    {
+        foreach ([null, '', [], [['attribute' => '', 'value' => '']], [['attribute' => ' ', 'value' => null]]] as $rows) {
+            self::assertSame([], $this->convertHyperUrlWithCustomAttributes($rows)['warnings']);
+        }
+    }
+
+    public function testMapsHyperCustomAttributesWithANativePlace(): void
+    {
+        $conversion = $this->convertHyperUrlWithCustomAttributes([
+            ['attribute' => 'ID', 'value' => 'cta'],
+            ['attribute' => 'rel', 'value' => 'nofollow  sponsored'],
+            ['attribute' => 'class', 'value' => 'button wide'],
+            ['attribute' => 'title', 'value' => 'Custom title'],
+            ['attribute' => 'aria-label', 'value' => 'Custom label'],
+            ['attribute' => 'target', 'value' => '_blank'],
+            ['attribute' => 'download', 'value' => 'prices.pdf'],
+        ], ['classes' => 'button', 'linkTitle' => 'Hyper title']);
+
+        // As in Hyper, a custom attribute replaces the link's own value, but adds to its classes.
+        self::assertEquals([
+            'type' => 'url',
+            'value' => 'https://example.test',
+            'title' => 'Custom title',
+            'class' => 'button wide',
+            'id' => 'cta',
+            'rel' => 'nofollow sponsored',
+            'ariaLabel' => 'Custom label',
+            'target' => '_blank',
+            'download' => true,
+            'filename' => 'prices.pdf',
+        ], $conversion['payload']);
+        self::assertSame([], $conversion['warnings']);
+    }
+
+    public function testMapsAHyperDownloadAttributeWithoutAFilename(): void
+    {
+        $conversion = $this->convertHyperUrlWithCustomAttributes([['attribute' => 'download', 'value' => '']]);
+
+        self::assertTrue($conversion['payload']['download']);
+        self::assertArrayNotHasKey('filename', $conversion['payload']);
+        self::assertSame([], $conversion['warnings']);
+    }
+
+    public function testReportsHyperCustomAttributesThatCraftWouldChange(): void
+    {
+        // Craft turns `md:flex` into `md-flex`, ignores an empty value, and its target is a switch for `_blank`.
+        $conversion = $this->convertHyperUrlWithCustomAttributes([
+            ['attribute' => 'class', 'value' => 'md:flex'],
+            ['attribute' => 'title', 'value' => ''],
+            ['attribute' => 'target', 'value' => 'preview'],
+        ], ['classes' => 'button', 'linkTitle' => 'Hyper title']);
+
+        self::assertSame([
+            'type' => 'url',
+            'value' => 'https://example.test',
+            'title' => 'Hyper title',
+            'class' => 'button',
+        ], $conversion['payload']);
+        self::assertCount(1, $conversion['warnings']);
+        self::assertStringContainsString('class, title, target', $conversion['warnings'][0]);
+    }
+
+    public function testNamesTheAdvancedFieldThatAHyperCustomAttributeNeeds(): void
+    {
+        $conversion = $this->convertHyperUrlWithCustomAttributes(
+            [['attribute' => 'download', 'value' => 'prices.pdf'], ['attribute' => 'rel', 'value' => 'nofollow']],
+            [],
+            ['rel'],
+        );
+
+        self::assertSame(['type' => 'url', 'value' => 'https://example.test', 'rel' => 'nofollow'], $conversion['payload']);
+        self::assertCount(1, $conversion['warnings']);
+        self::assertStringContainsString('Enable Download under Advanced Fields of the native field', $conversion['warnings'][0]);
+        self::assertStringContainsString('native Link field', $conversion['warnings'][0]);
+    }
+
+    public function testNativeValueWithoutTheHyperCustomAttributesIsNotCurrent(): void
+    {
+        $method = new \ReflectionMethod(ContentMigrationService::class, 'migratedTargetIsCurrent');
+        $conversion = $this->convertHyperUrlWithCustomAttributes(
+            [['attribute' => 'class', 'value' => 'wide'], ['attribute' => 'id', 'value' => 'cta']],
+            ['classes' => 'button'],
+        );
+
+        foreach ([
+            [false, []],
+            [false, ['class' => 'button', 'id' => 'cta']],
+            [true, ['class' => 'button wide', 'id' => 'cta']],
+        ] as [$isCurrent, $stored]) {
+            $element = $this->createStub(ElementInterface::class);
+            $element->method('getSerializedFieldValues')->willReturn([
+                'ctaNative' => ['type' => 'url', 'value' => 'https://example.test', ...$stored],
+            ]);
+
+            self::assertSame($isCurrent, $method->invoke(
+                new ContentMigrationService(),
+                $element,
+                $this->nativeField(),
+                $conversion['payload'],
+            ));
+        }
+    }
+
+    public function testNativeValueIsOnlyCurrentWhenEveryAttributeMatches(): void
+    {
+        $method = new \ReflectionMethod(ContentMigrationService::class, 'migratedTargetIsCurrent');
+        $link = ['type' => 'url', 'value' => 'https://example.test'];
+        $expected = $link + ['label' => 'New text', 'target' => '_blank', 'title' => 'Title text', 'urlSuffix' => 'a=1'];
+        $stored = ['urlSuffix' => '?a=1'] + $expected;
+
+        foreach ([
+            'same' => [true, $stored],
+            'other text' => [false, ['label' => 'Old text'] + $stored],
+            'other title' => [false, ['title' => 'Old title'] + $stored],
+            'no new tab yet' => [false, array_diff_key($stored, ['target' => true])],
+            'attribute that the source no longer has' => [false, $stored + ['class' => 'button']],
+        ] as $name => [$isCurrent, $value]) {
+            self::assertSame($isCurrent, $method->invoke(
+                new ContentMigrationService(),
+                $this->elementWithNativeValue($value),
+                $this->nativeField(),
+                $expected,
+            ), $name);
+        }
+
+        // The field does not store a title, so its absence is not a difference.
+        self::assertTrue($method->invoke(
+            new ContentMigrationService(),
+            $this->elementWithNativeValue($link),
+            $this->nativeField(['advancedFields' => []]),
+            $link + ['title' => 'Title text'],
+        ));
+    }
+
+    #[DataProvider('clearedLinks')]
+    public function testFindsLinksThatWereClearedAfterTheCopy(bool $isCleared, ?array $native, ?array $copied, string $sourceKind = 'hyper', bool $isRevision = false): void
+    {
+        $service = new class($copied) extends ContentMigrationService {
+            public function __construct(private readonly ?array $copied)
+            {
+                parent::__construct();
+            }
+
+            protected function lastCopiedValue(ElementInterface $element, FieldAudit $fieldAudit): ?array
+            {
+                return $this->copied;
+            }
+        };
+
+        self::assertSame($isCleared, (new \ReflectionMethod(ContentMigrationService::class, 'isClearedAfterCopy'))->invoke(
+            $service,
+            $this->elementWithNativeValue($native, $isRevision),
+            new FieldAudit(['sourceKind' => $sourceKind]),
+            $this->nativeField(),
+        ));
+    }
+
+    public static function clearedLinks(): array
+    {
+        $native = ['type' => 'url', 'value' => 'https://example.test', 'label' => 'Go'];
+        $hyper = ['type' => 'url', 'linkValue' => 'https://example.test', 'linkText' => 'Go'];
+        $typed = ['type' => 'url', 'linkedUrl' => 'https://example.test', 'payload' => ['customText' => 'Go']];
+
+        return [
+            'the copy is still there' => [true, $native, $hyper],
+            'the native field is empty' => [false, null, $hyper],
+            'never copied' => [false, $native, null],
+            'the native link was changed by hand' => [false, ['label' => 'By hand'] + $native, $hyper],
+            'in a revision' => [true, $native, $hyper, 'hyper', true],
+            'Typed Link' => [true, $native, $typed, 'typed-link'],
+            'Typed Link in a revision' => [false, $native, $typed, 'typed-link', true],
+        ];
+    }
+
+    private function nativeField(array $config = []): Link
+    {
+        // Craft asks for the plugin of each link type class when a Link field reads a value.
+        Craft::$app = new class {
+            public function getPlugins(): self
+            {
+                return $this;
+            }
+
+            public function getPluginHandleByClass(): ?string
+            {
+                return null;
+            }
+        };
+
+        return new Link($config + [
+            'handle' => 'ctaNative',
+            'types' => ['url', 'entry'],
+            'showLabelField' => true,
+            'advancedFields' => ['target', 'urlSuffix', 'title', 'class', 'id', 'rel', 'ariaLabel', 'download'],
+        ]);
+    }
+
+    private function elementWithNativeValue(?array $value, bool $isRevision = false): ElementInterface
+    {
+        $element = $this->createStub(\craft\elements\Entry::class);
+        $element->method('getSerializedFieldValues')->willReturn(['ctaNative' => $value]);
+        $element->method('getIsRevision')->willReturn($isRevision);
+        $element->siteId = 1;
+        return $element;
+    }
+
+    public function testElementLinksKeepTheirSite(): void
+    {
+        $linked = $this->createStub(\craft\elements\Entry::class);
+        // A link to a draft, which a native link cannot follow to the published element.
+        $linked->id = 99;
+        $linked->method('getCanonicalId')->willReturn(15);
+        $linked->siteId = 2;
+
+        foreach ([
+            'convertHyperValue' => ['type' => 'entry', 'linkValue' => 15, 'linkSiteId' => 2, 'element' => $linked],
+            'convertTypedLinkValue' => ['type' => 'entry', 'linkedId' => 15, 'linkedSiteId' => 2, 'element' => $linked],
+        ] as $name => $value) {
+            $conversion = (new \ReflectionMethod(ContentMigrationService::class, $name))
+                ->invoke(new ContentMigrationService(), $value, 1);
+
+            self::assertSame('{entry:15@2:url}', $conversion['payload']['value'], $name);
+            self::assertSame([], $conversion['warnings'], $name);
+        }
+    }
+
+    public function testLostAttributesOnlyPassInRevisions(): void
+    {
+        $service = new ContentMigrationService();
+        $allow = new \ReflectionMethod($service, 'allowAttributeLossInRevision');
+        $conversion = [
+            'warnings' => ['Craft links cannot hold data-track.', 'Another problem.'],
+            'lostAttributes' => ['data-track'],
+            'lostAttributesWarning' => 'Craft links cannot hold data-track.',
+        ];
+        $element = function(bool $isRevision): ElementInterface {
+            $element = $this->createStub(ElementInterface::class);
+            $element->method('getIsRevision')->willReturn($isRevision);
+            return $element;
+        };
+        $nestedIn = function(ElementInterface $owner): ElementInterface {
+            $nested = $this->createStub(\craft\base\NestedElementInterface::class);
+            $nested->method('getOwner')->willReturn($owner);
+            return $nested;
+        };
+
+        foreach ([$element(false), $nestedIn($element(false))] as $current) {
+            self::assertSame($conversion, $allow->invoke($service, $conversion, $current));
+        }
+        foreach ([$element(true), $nestedIn($element(true))] as $revision) {
+            $allowed = $allow->invoke($service, $conversion, $revision);
+            self::assertSame(['Another problem.'], $allowed['warnings']);
+            self::assertSame(['data-track'], $allowed['lostInRevision']);
+        }
+    }
+
+    public function testDeadLinksAreCopiedWithTheirText(): void
+    {
+        $convert = static fn(string $method, array $value, bool $isDerivative = false) => (new \ReflectionMethod(ContentMigrationService::class, $method))
+            ->invoke(new class($isDerivative) extends ContentMigrationService {
+                public function __construct(private bool $derivative)
+                {
+                    parent::__construct();
+                }
+
+                protected function findLinkedElement(string $type, int $elementId, mixed $siteId): ?\craft\base\ElementInterface
+                {
+                    return null;
+                }
+
+                protected function isDerivative(int $elementId): bool
+                {
+                    return $this->derivative;
+                }
+            }, $value, 1);
+
+        $hyper = $convert('convertHyperValue', ['type' => 'entry', 'linkValue' => 15, 'linkSiteId' => 2, 'linkText' => 'Read']);
+        self::assertSame('ok', $hyper['status']);
+        self::assertTrue($hyper['isDead']);
+        self::assertSame([], $hyper['warnings']);
+        self::assertSame(['type' => 'entry', 'value' => '{entry:15@2:url}', 'label' => 'Read'], $hyper['payload']);
+
+        $typed = $convert('convertTypedLinkValue', ['type' => 'asset', 'linkedId' => 15, 'payload' => ['customText' => 'Read']]);
+        self::assertTrue($typed['isDead']);
+        self::assertSame(['type' => 'asset', 'value' => '{asset:15@1:url}', 'label' => 'Read'], $typed['payload']);
+
+        // These can still work in Hyper, or do not say what they point to.
+        self::assertSame('unsupported', $convert('convertHyperValue', ['type' => 'entry', 'linkValue' => 15], true)['status']);
+        self::assertSame('unsupported', $convert('convertHyperValue', ['type' => 'entry', 'linkValue' => 'x'])['status']);
+    }
+
+    public function testNativeLinkToTheElementInAnotherSiteIsNotCurrent(): void
+    {
+        $method = new \ReflectionMethod(ContentMigrationService::class, 'migratedTargetIsCurrent');
+
+        foreach (['{entry:15@1:url}' => false, '{entry:15@2:url}' => true, '{entry:16@2:url}' => false] as $stored => $isCurrent) {
+            $element = $this->createStub(ElementInterface::class);
+            $element->method('getSerializedFieldValues')->willReturn(['ctaNative' => ['type' => 'entry', 'value' => $stored]]);
+
+            self::assertSame($isCurrent, $method->invoke(new ContentMigrationService(), $element, $this->nativeField(), [
+                'type' => 'entry',
+                'value' => '{entry:15@2:url}',
+            ]), $stored);
+        }
+    }
+
+    public function testNamesTheHyper3HandleTheFieldNoLongerKnows(): void
+    {
+        $conversion = (new \ReflectionMethod(ContentMigrationService::class, 'convertHyperValue'))->invoke(
+            new ContentMigrationService(),
+            ['linkTypeHandle' => 'removed-type', 'linkValue' => 'plain text'],
+        );
+
+        self::assertSame('unsupported', $conversion['status']);
+        self::assertSame(['Unsupported Hyper link type for content migration: removed-type'], $conversion['warnings']);
+    }
+
+    public function testHyper3LinkWithoutValueIsEmpty(): void
+    {
+        $method = new \ReflectionMethod(ContentMigrationService::class, 'isEmptyHyperValue');
+
+        self::assertTrue($method->invoke(new ContentMigrationService(), [
+            'linkTypeHandle' => 'url',
+            'uid' => 'link-uid',
+            'newWindow' => false,
+        ]));
+        self::assertFalse($method->invoke(new ContentMigrationService(), [
+            'linkTypeHandle' => 'entry',
+            'linkValue' => [3],
+        ]));
+    }
+
+    /**
+     * @return array<string, array{string, array<string, mixed>}>
+     */
+    public static function textsWithoutDestination(): array
+    {
+        return [
+            'Hyper 3 passive link' => ['hyper', ['linkTypeHandle' => 'passive', 'uid' => 'link-uid', 'linkText' => 'Hello']],
+            'Hyper 3 URL link' => ['hyper', ['linkTypeHandle' => 'url', 'newWindow' => false, 'linkText' => 'Hello']],
+            'Hyper 2 URL link' => ['hyper', ['type' => 'verbb\\hyper\\links\\Url', 'handle' => 'default-url', 'linkText' => 'Hello']],
+            'Hyper entry link' => ['hyper', ['linkTypeHandle' => 'entry', 'linkSiteId' => 1, 'linkValue' => [], 'linkText' => 'Hello']],
+            'Hyper link with a blank value' => ['hyper', ['linkTypeHandle' => 'url', 'linkValue' => ' ', 'linkText' => 'Hello']],
+            'Typed Link URL' => ['typed-link', ['type' => 'url', 'linkedUrl' => '', 'linkedId' => null, 'payload' => '{"customText":"Hello"}']],
+            'Typed Link entry' => ['typed-link', ['type' => 'entry', 'linkedUrl' => null, 'linkedId' => null, 'customText' => 'Hello']],
+        ];
+    }
+
+    #[DataProvider('textsWithoutDestination')]
+    public function testTextWithoutDestinationHoldsUpItsField(string $sourceKind, array $value): void
+    {
+        $service = new ContentMigrationService();
+        self::assertFalse((new \ReflectionMethod($service, 'isEmptyHyperValue'))->invoke($service, $value));
+
+        $conversion = (new \ReflectionMethod($service, 'convertSourceValue'))
+            ->invoke($service, new FieldAudit(['sourceKind' => $sourceKind]), $value, 1);
+
+        self::assertSame('unsupported', $conversion['status']);
+        self::assertCount(1, $conversion['warnings']);
+        self::assertStringContainsString('a text but no destination', $conversion['warnings'][0]);
+        // The guide reads this phrase as a problem that a field setting can solve.
+        self::assertStringNotContainsString('native Link field', $conversion['warnings'][0]);
+        self::assertSame($value, $conversion['backup']);
+    }
+
+    #[DataProvider('textsWithoutDestination')]
+    public function testTextWithoutDestinationOnlyPassesInRevisions(string $sourceKind, array $value): void
+    {
+        $service = new ContentMigrationService();
+        $method = new \ReflectionMethod($service, 'textLostInRevision');
+        $element = function(bool $isRevision): ElementInterface {
+            $element = $this->createStub(ElementInterface::class);
+            $element->method('getIsRevision')->willReturn($isRevision);
+            return $element;
+        };
+        $nested = $this->createStub(\craft\base\NestedElementInterface::class);
+        $nested->method('getOwner')->willReturn($element(true));
+
+        self::assertNull($method->invoke($service, $value, $element(false)));
+        self::assertSame('Hello', $method->invoke($service, $value, $element(true)));
+        self::assertSame('Hello', $method->invoke($service, $value, $nested));
+    }
+
+    public function testValuesWithoutTextOrDestinationStayEmpty(): void
+    {
+        $service = new ContentMigrationService();
+        $isEmpty = new \ReflectionMethod($service, 'isEmptyHyperValue');
+
+        foreach ([
+            null,
+            '',
+            [],
+            ['linkTypeHandle' => 'passive', 'uid' => 'link-uid'],
+            ['linkTypeHandle' => 'passive', 'linkText' => ''],
+            ['linkTypeHandle' => 'entry', 'linkValue' => []],
+            ['linkTypeHandle' => 'url', 'linkValue' => ' '],
+            ['linkTypeHandle' => 'url', 'newWindow' => true, 'linkText' => ' '],
+            ['type' => 'url', 'linkedUrl' => '', 'linkedId' => null, 'payload' => '{"target":"_blank"}'],
+            ['type' => '', 'linkedUrl' => null, 'linkedId' => null, 'payload' => null],
+        ] as $value) {
+            self::assertTrue($isEmpty->invoke($service, $value), json_encode($value));
+        }
+    }
+
+    public function testTextWithADestinationIsConverted(): void
+    {
+        $conversion = (new \ReflectionMethod(ContentMigrationService::class, 'convertSourceValue'))->invoke(
+            new ContentMigrationService(),
+            new FieldAudit(['sourceKind' => 'hyper']),
+            ['type' => 'url', 'linkValue' => 'https://example.test', 'linkText' => 'Hello'],
+            1,
+        );
+
+        self::assertSame('ok', $conversion['status']);
+        self::assertSame('Hello', $conversion['payload']['label']);
+    }
+
+    public function testSmsMessageDoesNotBlameCraft(): void
+    {
+        $conversion = (new \ReflectionMethod(ContentMigrationService::class, 'convertHyperValue'))
+            ->invoke(new ContentMigrationService(), ['type' => 'sms', 'linkValue' => '+31612345678']);
+
+        self::assertSame('unsupported', $conversion['status']);
+        self::assertSame(['Link Migrator does not convert SMS links.'], $conversion['warnings']);
     }
 
     public function testValidatesUrlValuesAgainstPreparedFieldSettings(): void
@@ -295,5 +833,40 @@ final class ContentMigrationServiceTest extends TestCase
         };
 
         self::assertTrue($method->invoke(new ContentMigrationService(), $empty));
+    }
+
+    private function convertHyperUrlWithAttributes(Link $targetField): array
+    {
+        $service = new ContentMigrationService();
+        $conversion = (new \ReflectionMethod($service, 'convertHyperValue'))->invoke($service, [
+            'type' => 'verbb\\hyper\\links\\Url',
+            'linkValue' => 'https://example.test',
+            'linkTitle' => 'Title text',
+            'ariaLabel' => 'Aria label',
+        ]);
+
+        return (new \ReflectionMethod($service, 'validateTargetPayload'))->invoke($service, $conversion, $targetField, 'hyper');
+    }
+
+    private function convertHyperUrlWithCustomAttributes(
+        mixed $rows,
+        array $value = [],
+        array $advancedFields = ['target', 'title', 'class', 'id', 'rel', 'ariaLabel', 'download'],
+    ): array {
+        $service = new ContentMigrationService();
+        $conversion = (new \ReflectionMethod($service, 'convertHyperValue'))->invoke($service, [
+            'linkTypeHandle' => 'url',
+            'type' => 'url',
+            'linkValue' => 'https://example.test',
+            'customAttributes' => $rows,
+            ...$value,
+        ]);
+
+        return (new \ReflectionMethod($service, 'validateTargetPayload'))->invoke(
+            $service,
+            $conversion,
+            new Link(['types' => ['url'], 'advancedFields' => $advancedFields]),
+            'hyper',
+        );
     }
 }

@@ -5,11 +5,14 @@ namespace luremo\linkmigrator\services;
 use Craft;
 use craft\base\Component;
 use craft\base\ElementInterface;
+use craft\base\NestedElementInterface;
 use craft\db\Query;
 use craft\elements\Asset;
 use craft\elements\Category;
 use craft\elements\Entry;
 use craft\elements\db\ElementQuery;
+use craft\fields\data\LinkData;
+use craft\helpers\Html;
 use luremo\linkmigrator\LinkMigrator;
 use luremo\linkmigrator\models\AuditResult;
 use luremo\linkmigrator\models\ContentMigrationResult;
@@ -18,10 +21,22 @@ use luremo\linkmigrator\models\MappingDecision;
 
 class ContentMigrationService extends Component
 {
+    /** Without the words "native Link field", which tell the guide that a field setting solves it. */
+    private const CLEARED_WARNING = 'The source link was cleared after it was copied, but the native field still has it. Clear the native field too, or fill in the source link again. Then run the content migration again.';
+
     private const NATIVE_LINK_TYPES = ['asset', 'category', 'email', 'entry', 'phone', 'tel', 'url'];
+    private const ADVANCED_FIELD_LABELS = [
+        'urlSuffix' => 'URL Suffix',
+        'target' => 'Target',
+        'title' => 'Title Text',
+        'class' => 'Class Name',
+        'id' => 'ID',
+        'rel' => 'Relation (rel)',
+        'ariaLabel' => 'ARIA Label',
+        'download' => 'Download',
+    ];
     private array $fieldContextCache = [];
     private array $rawContentCache = [];
-    private array $migratedStateCache = [];
 
     public function migrate(AuditResult $audit, array $options): ContentMigrationResult
     {
@@ -78,9 +93,16 @@ class ContentMigrationService extends Component
 
             $fieldHadErrors = false;
             $fieldHadWarnings = false;
-            foreach ($this->buildElementQueries($fieldAudit->containers) as $query) {
+            $queries = $this->buildElementQueries($fieldAudit->containers);
+            if (empty($options['dryRun'])) {
+                // Saving an entry in one site makes Craft store a revision of all its sites,
+                // including the ones this run has not reached yet. Migrate those last.
+                $lastElementId = (int)(new Query())->from(['{{%elements}}'])->max('[[id]]');
+                array_push($queries, ...$this->buildElementQueries($fieldAudit->containers, $lastElementId));
+            }
+            foreach ($queries as $query) {
                 foreach ($query->batch($batchSize) as $batch) {
-                    $this->primeBatchCaches($fieldAudit, $batch);
+                    $this->primeBatchCaches($batch);
 
                     foreach ($batch as $element) {
                         $fieldContext = $this->resolveFieldContext($element, $fieldAudit->fieldId);
@@ -103,14 +125,55 @@ class ContentMigrationService extends Component
                                 continue;
                             }
 
-                            if ($this->isEmptyHyperValue($value)) {
-                                $this->recordSkipped($result, $options, $fieldAudit->handle, $fieldAudit->uid, $element, 'Empty value.');
+                            $lostText = $this->textLostInRevision($value, $element);
+                            if ($lostText !== null) {
+                                $this->writeWarningBackup($result, $options, $fieldAudit->handle, $element, $this->backupPayload($value));
+                                $result->addRevisionText([
+                                    'field' => $fieldAudit->handle,
+                                    'elementId' => $element->id,
+                                    'siteId' => $element->siteId,
+                                    'text' => $lostText,
+                                ]);
+                            }
+
+                            if ($lostText !== null || $this->isEmptyHyperValue($value)) {
+                                if (!$this->isClearedAfterCopy($element, $fieldAudit, $targetField)) {
+                                    $this->recordSkipped(
+                                        $result,
+                                        $options,
+                                        $fieldAudit->handle,
+                                        $fieldAudit->uid,
+                                        $element,
+                                        $lostText !== null ? 'Text without a destination in an old revision.' : 'Empty value.',
+                                    );
+                                } elseif ($fieldAudit->sourceKind === 'typed-link') {
+                                    // A real run reports this when it reads the field back.
+                                    if (!empty($options['dryRun'])) {
+                                        $this->recordWarning($result, $options, $fieldAudit->handle, $fieldAudit->uid, $element, [self::CLEARED_WARNING], []);
+                                    }
+                                } else {
+                                    if (empty($options['dryRun'])) {
+                                        $element->setFieldValue($fieldMapping->targetHandle, null);
+                                        if (!$elements->saveElement($element, false, false, false)) {
+                                            throw new \RuntimeException('saveElement() returned false.');
+                                        }
+                                    }
+                                    $result->addMigrated([
+                                        'field' => $fieldAudit->handle,
+                                        'elementId' => $element->id,
+                                        'siteId' => $element->siteId,
+                                        'mode' => empty($options['dryRun']) ? 'cleared' : 'dry-run',
+                                        'payload' => null,
+                                        'warnings' => [],
+                                    ]);
+                                }
                                 continue;
                             }
 
                             $conversion = $this->convertSourceValue($fieldAudit, $value, $element->siteId);
                             if ($conversion['status'] === 'ok') {
                                 $conversion = $this->validateTargetPayload($conversion, $targetField, $fieldAudit->sourceKind);
+                                $conversion = $this->allowAttributeLossInRevision($conversion, $element);
                             }
                             if ($conversion['status'] === 'unsupported') {
                                 $fieldHadWarnings = true;
@@ -119,7 +182,29 @@ class ContentMigrationService extends Component
                                 continue;
                             }
 
-                            if ($this->isMigratedInBatch($element) && $this->migratedTargetIsCurrent($element, $fieldMapping->targetHandle, $conversion['payload'])) {
+                            if ($conversion['isDead']) {
+                                $result->addDeadLink([
+                                    'field' => $fieldAudit->handle,
+                                    'elementId' => $element->id,
+                                    'siteId' => $element->siteId,
+                                ]);
+                            }
+
+                            if (!empty($conversion['lostInRevision'])) {
+                                $result->addRevisionLoss([
+                                    'field' => $fieldAudit->handle,
+                                    'elementId' => $element->id,
+                                    'siteId' => $element->siteId,
+                                    'attributes' => $conversion['lostInRevision'],
+                                ]);
+                            }
+
+                            // A real run counts these when it reads the field back, also for links copied earlier.
+                            if (!empty($options['dryRun']) && $conversion['warnings'] !== []) {
+                                $this->recordWarning($result, $options, $fieldAudit->handle, $fieldAudit->uid, $element, $conversion['warnings'], $conversion['backup']);
+                            }
+
+                            if ($this->migratedTargetIsCurrent($element, $targetField, $conversion['payload'])) {
                                 $this->recordSkipped($result, $options, $fieldAudit->handle, $fieldAudit->uid, $element, 'Already migrated.');
                                 continue;
                             }
@@ -141,6 +226,7 @@ class ContentMigrationService extends Component
                                     'siteId' => $element->siteId,
                                     'mode' => 'dry-run',
                                     'payload' => $conversion['summary'],
+                                    'warnings' => $conversion['warnings'],
                                     'backupPath' => $backupPath,
                                 ]);
                                 continue;
@@ -175,6 +261,7 @@ class ContentMigrationService extends Component
                             $result->recordError([
                                 'field' => $fieldAudit->handle,
                                 'elementId' => $element->id ?? null,
+                                'siteId' => $element->siteId ?? null,
                                 'reason' => $e->getMessage(),
                             ]);
                         }
@@ -182,7 +269,10 @@ class ContentMigrationService extends Component
                 }
             }
 
-            if (empty($options['dryRun']) && !$fieldHadErrors) {
+            if (empty($options['dryRun']) && $fieldHadErrors) {
+                // An earlier run can have marked the field as ready.
+                LinkMigrator::$plugin->getState()->markContentMigrated($fieldAudit->uid, false);
+            } elseif (empty($options['dryRun'])) {
                 $reconciliation = $this->reconcileField($fieldAudit, $fieldMapping);
                 foreach ($reconciliation['unverified'] as $item) {
                     $fieldHadWarnings = true;
@@ -214,7 +304,7 @@ class ContentMigrationService extends Component
         $unverified = [];
         foreach ($this->buildElementQueries($fieldAudit->containers) as $query) {
             foreach ($query->batch(100) as $batch) {
-                $this->primeBatchCaches($fieldAudit, $batch);
+                $this->primeBatchCaches($batch);
 
                 foreach ($batch as $element) {
                     $fieldContext = $this->resolveFieldContext($element, $fieldAudit->fieldId);
@@ -224,7 +314,18 @@ class ContentMigrationService extends Component
                     }
 
                     $value = $this->getStoredFieldValue($element, $fieldAudit, $fieldContext);
-                    if ($this->isNativeLinkValue($value) || $this->isEmptyHyperValue($value)) {
+                    if ($this->isNativeLinkValue($value)) {
+                        continue;
+                    }
+                    if ($this->isEmptyHyperValue($value) || $this->textLostInRevision($value, $element) !== null) {
+                        if ($targetField instanceof \craft\fields\Link && $this->isClearedAfterCopy($element, $fieldAudit, $targetField)) {
+                            $unverified[] = [
+                                'field' => $fieldAudit->handle,
+                                'elementId' => $element->id,
+                                'siteId' => $element->siteId,
+                                'warnings' => [self::CLEARED_WARNING],
+                            ];
+                        }
                         continue;
                     }
 
@@ -238,12 +339,13 @@ class ContentMigrationService extends Component
                                 'warnings' => [sprintf('Prepared target field `%s` is missing.', $fieldMapping->targetHandle)],
                                 'backup' => $conversion['backup'],
                             ];
+                        $conversion = $this->allowAttributeLossInRevision($conversion, $element);
                     }
                     if (
                         $conversion['status'] !== 'ok' ||
                         $conversion['warnings'] !== [] ||
                         !$this->elementSupportsField($element, $fieldMapping->targetHandle, $layoutIds) ||
-                        !$this->migratedTargetIsCurrent($element, $fieldMapping->targetHandle, $conversion['payload'])
+                        !$this->migratedTargetIsCurrent($element, $targetField, $conversion['payload'])
                     ) {
                         $unverified[] = [
                             'field' => $fieldAudit->handle,
@@ -265,7 +367,7 @@ class ContentMigrationService extends Component
     /**
      * @return ElementQuery[]
      */
-    private function buildElementQueries(array $containers): array
+    private function buildElementQueries(array $containers, ?int $afterElementId = null): array
     {
         $classes = [];
 
@@ -284,6 +386,9 @@ class ContentMigrationService extends Component
         foreach (array_keys($classes) as $class) {
             /** @var ElementQuery $query */
             $query = $class::find()->status(null)->site('*')->drafts(null)->revisions(null)->provisionalDrafts(null)->trashed(null);
+            if ($afterElementId !== null) {
+                $query->id("> $afterElementId");
+            }
             $queries[] = $query;
         }
 
@@ -303,10 +408,9 @@ class ContentMigrationService extends Component
         return array_keys($layoutIds);
     }
 
-    private function primeBatchCaches(FieldAudit $fieldAudit, array $batch): void
+    private function primeBatchCaches(array $batch): void
     {
         $this->rawContentCache = [];
-        $this->migratedStateCache = LinkMigrator::$plugin->getState()->migratedMap('content', $fieldAudit->uid, $batch);
 
         $condition = $this->buildElementSiteCondition($batch);
         if ($condition === null) {
@@ -362,17 +466,104 @@ class ContentMigrationService extends Component
         return ['or', ...array_values($pairs)];
     }
 
-    private function isMigratedInBatch(ElementInterface $element): bool
+    /**
+     * Whether the native field was filled by an earlier copy, and the source link was cleared since.
+     * A native link that differs from what was copied is left alone: someone entered it by hand.
+     */
+    private function isClearedAfterCopy(ElementInterface $element, FieldAudit $fieldAudit, \craft\fields\Link $targetField): bool
     {
-        return $this->migratedStateCache[$this->elementKey($element)] ?? false;
+        if (empty($this->readNativePayload($element, $targetField->handle))) {
+            return false;
+        }
+
+        // Typed Link also gives an empty value for some links that still exist, so its copies are only
+        // reported, and a revision cannot be edited to solve that.
+        if ($fieldAudit->sourceKind === 'typed-link' && $this->rootElement($element)->getIsRevision()) {
+            return false;
+        }
+
+        $copied = $this->lastCopiedValue($element, $fieldAudit);
+        if ($copied === null) {
+            return false;
+        }
+
+        $conversion = $this->convertSourceValue($fieldAudit, $copied, $element->siteId);
+        if ($conversion['status'] === 'ok') {
+            $conversion = $this->validateTargetPayload($conversion, $targetField, $fieldAudit->sourceKind);
+        }
+
+        return $conversion['status'] === 'ok' && $this->migratedTargetIsCurrent($element, $targetField, $conversion['payload']);
     }
 
-    private function migratedTargetIsCurrent(ElementInterface $element, string $targetHandle, array $expectedPayload): bool
+    protected function lastCopiedValue(ElementInterface $element, FieldAudit $fieldAudit): ?array
     {
-        $actual = $this->normalizeNativePayload($this->readNativePayload($element, $targetHandle));
+        return LinkMigrator::$plugin->getState()->copiedSourceValue($fieldAudit->uid, $element);
+    }
+
+    private function migratedTargetIsCurrent(ElementInterface $element, \craft\fields\Link $targetField, array $expectedPayload): bool
+    {
+        $stored = $this->readNativePayload($element, $targetField->handle);
+
+        // Let the field itself say what it would store: it leaves out what its settings do not allow.
+        $storable = $targetField->serializeValue($targetField->normalizeValue($expectedPayload, null), null);
+        foreach (['label', 'urlSuffix', 'target', 'title', 'class', 'id', 'rel', 'ariaLabel', 'download', 'filename'] as $attribute) {
+            if (is_array($stored) && (($stored[$attribute] ?? null) ?: null) !== (($storable[$attribute] ?? null) ?: null)) {
+                return false;
+            }
+        }
+
+        // Versions up to 1.5.0 let every site link to the element in the primary site.
+        $expectedSite = $this->referencedSiteId($expectedPayload['value'] ?? null);
+        if ($expectedSite !== null && is_array($stored) && $this->referencedSiteId($stored['value'] ?? null) !== $expectedSite) {
+            return false;
+        }
+
+        $actual = $this->normalizeNativePayload($stored);
         $expected = $this->normalizeNativePayload($expectedPayload);
 
         return $actual !== null && $expected !== null && $actual === $expected;
+    }
+
+    /**
+     * The value Craft stores for a link to an element. An ID alone would become a link to the
+     * element in the current site, which is the primary site for every console command.
+     */
+    private function elementReference(string $type, int $elementId, int $siteId): string
+    {
+        return sprintf('{%s:%d@%d:url}', $type, $elementId, $siteId);
+    }
+
+    /**
+     * The value for a link whose element is gone. A native link keeps its label and has no URL then,
+     * just like the source link, so nothing is lost by copying it.
+     */
+    private function deadElementReference(string $type, mixed $elementId, mixed $siteId): ?string
+    {
+        $elementId = is_array($elementId) && count($elementId) === 1 ? reset($elementId) : $elementId;
+        if (!is_numeric($elementId) || (int)$elementId <= 0 || !is_numeric($siteId)) {
+            return null;
+        }
+
+        // Hyper 3 finds the published element for a link to its draft. A native link does not.
+        if ($this->isDerivative((int)$elementId)) {
+            return null;
+        }
+
+        return $this->elementReference($type, (int)$elementId, (int)$siteId);
+    }
+
+    protected function isDerivative(int $elementId): bool
+    {
+        return (new Query())
+            ->from(['{{%elements}}'])
+            ->where(['id' => $elementId])
+            ->andWhere(['not', ['canonicalId' => null]])
+            ->exists();
+    }
+
+    private function referencedSiteId(mixed $value): ?int
+    {
+        return is_string($value) && preg_match('/^\{\w+:\d+@(\d+)/', $value, $matches) === 1 ? (int)$matches[1] : null;
     }
 
     private function readNativePayload(ElementInterface $element, string $targetHandle): mixed
@@ -595,6 +786,7 @@ class ContentMigrationService extends Component
         $result->addWarning([
             'field' => $fieldHandle,
             'elementId' => $element->id,
+            'siteId' => $element->siteId,
             'warnings' => $warnings,
         ]);
     }
@@ -682,17 +874,18 @@ class ContentMigrationService extends Component
             return true;
         }
 
+        if ($this->textWithoutDestination($value) !== null) {
+            return false;
+        }
+
         if (is_array($value) && isset($value['value']) && trim((string)$value['value']) === '') {
             return true;
         }
 
         if (
             is_array($value) &&
-            isset($value['type']) &&
-            empty($value['linkedUrl']) &&
-            empty($value['linkedId']) &&
-            !isset($value['linkValue']) &&
-            !isset($value['url'])
+            (isset($value['type']) || isset($value['linkTypeHandle'])) &&
+            !$this->hasDestination($value)
         ) {
             return true;
         }
@@ -708,16 +901,76 @@ class ContentMigrationService extends Component
         return false;
     }
 
-    private function convertHyperValue(mixed $value, ?int $elementSiteId = null): array
+    private function hasDestination(array $value): bool
+    {
+        foreach (['linkValue', 'value', 'url', 'linkedUrl', 'linkedId'] as $key) {
+            $destination = $value[$key] ?? null;
+            if (is_string($destination) ? trim($destination) !== '' : !empty($destination)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * The text of a link that leads nowhere, such as one of Hyper's Passive type. A native link
+     * without a destination is `null`, so it cannot hold the text.
+     */
+    private function textWithoutDestination(mixed $value): ?string
+    {
+        if (!is_array($value)) {
+            return null;
+        }
+
+        if ($this->hasDestination($value)) {
+            return null;
+        }
+
+        // Typed Link keeps its text in a JSON payload.
+        $payload = $value['payload'] ?? null;
+        $payload = is_string($payload) ? $this->decodeSerializedJson($payload) : $payload;
+        foreach ([
+            $value['text'] ?? null,
+            $value['label'] ?? null,
+            $value['linkText'] ?? null,
+            $value['customText'] ?? null,
+            is_array($payload) ? $payload['customText'] ?? null : null,
+        ] as $text) {
+            if (is_scalar($text) && trim((string)$text) !== '') {
+                return trim((string)$text);
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Nobody can edit a revision, so a text without a destination does not hold up the field there.
+     * It is reported apart from the warnings.
+     */
+    private function textLostInRevision(mixed $value, ElementInterface $element): ?string
+    {
+        $text = $this->textWithoutDestination($value);
+
+        return $text !== null && $this->rootElement($element)->getIsRevision() ? $text : null;
+    }
+
+    private function convertHyperValue(mixed $value, ?int $elementSiteId = null, array $linkTypes = []): array
     {
         $backup = $this->backupPayload($value);
         $warnings = [];
+        $isDead = false;
 
-        $type = $this->normalizeType($this->readHyperProperty($value, ['type', 'linkType', 'handle']));
+        $type = $this->normalizeType(
+            $this->readHyperProperty($value, ['type', 'linkType', 'handle'])
+            ?? $this->resolveHyperTypeHandle($this->readHyperProperty($value, ['linkTypeHandle']), $linkTypes)
+        );
         $text = $this->readHyperProperty($value, ['text', 'label', 'linkText']);
         $target = $this->readHyperProperty($value, ['target', 'newWindow']);
         $urlSuffix = $this->readHyperProperty($value, ['urlSuffix']);
-        $title = $this->readHyperProperty($value, ['title']);
+        $title = $this->readHyperProperty($value, ['linkTitle', 'title']);
+        $ariaLabel = $this->readHyperProperty($value, ['ariaLabel']);
         $class = $this->readHyperProperty($value, ['class', 'classes']);
         $id = $this->readHyperProperty($value, ['id']);
         $rel = $this->readHyperProperty($value, ['rel']);
@@ -743,7 +996,7 @@ class ContentMigrationService extends Component
         if ($type === 'sms') {
             return [
                 'status' => 'unsupported',
-                'warnings' => ['Craft native Link has no SMS link type.'],
+                'warnings' => ['Link Migrator does not convert SMS links.'],
                 'backup' => $backup,
             ];
         }
@@ -776,23 +1029,17 @@ class ContentMigrationService extends Component
         }
 
         if (in_array($type, ['entry', 'asset', 'category'], true)) {
-            if (!$element) {
+            $isDead = !$element;
+            $linkValue = $element
+                ? $this->elementReference($nativeType, (int)$element->getCanonicalId(), (int)$element->siteId)
+                : $this->deadElementReference($nativeType, $linkValue, $linkedSiteId);
+            if ($linkValue === null) {
                 return [
                     'status' => 'unsupported',
                     'warnings' => ['Linked element is missing or invalid.'],
                     'backup' => $backup,
                 ];
             }
-
-            if (is_numeric($linkedSiteId) && is_numeric($elementSiteId) && (int)$linkedSiteId !== (int)$elementSiteId) {
-                $warnings[] = sprintf(
-                    'Hyper linkSiteId %d differs from owner siteId %d; Craft native Link stores the element ID only.',
-                    (int)$linkedSiteId,
-                    (int)$elementSiteId
-                );
-            }
-
-            $linkValue = $element->id;
         }
 
         $payload = array_filter([
@@ -805,6 +1052,7 @@ class ContentMigrationService extends Component
             'class' => $class,
             'id' => $id,
             'rel' => $rel,
+            'ariaLabel' => $ariaLabel,
         ], static fn($item) => $item !== null && $item !== '');
 
         return [
@@ -816,16 +1064,42 @@ class ContentMigrationService extends Component
                 'label' => $text,
                 'target' => $target ? '_blank' : null,
             ],
+            'customAttributes' => $this->readHyperProperty($value, ['customAttributes']),
             'warnings' => $warnings,
+            'isDead' => $isDead,
             'backup' => $backup,
         ];
     }
 
+    /**
+     * Hyper 3 values name their link type by the handle it has on the field, not by class.
+     * A handle the field no longer knows is returned as is, so the report can name it.
+     */
+    private function resolveHyperTypeHandle(mixed $handle, array $linkTypes): mixed
+    {
+        foreach ($linkTypes as $linkType) {
+            if (is_array($linkType) && isset($linkType['type']) && ($linkType['handle'] ?? null) === $handle) {
+                return $linkType['type'];
+            }
+        }
+
+        return $handle;
+    }
+
     private function convertSourceValue(FieldAudit $fieldAudit, mixed $value, ?int $elementSiteId): array
     {
+        if ($this->textWithoutDestination($value) !== null) {
+            return [
+                'status' => 'unsupported',
+                // Without the words "native Link field", which tell the guide that a field setting solves it.
+                'warnings' => ['The link has a text but no destination, and Craft cannot store that. Give it a destination, or move the text to another field and clear the link. Then run the content migration again.'],
+                'backup' => $this->backupPayload($value),
+            ];
+        }
+
         $conversion = $fieldAudit->sourceKind === 'typed-link'
             ? $this->convertTypedLinkValue($value, $elementSiteId)
-            : $this->convertHyperValue($value, $elementSiteId);
+            : $this->convertHyperValue($value, $elementSiteId, (array)($fieldAudit->rawSettings['linkTypes'] ?? []));
 
         if ($fieldAudit->sourceKind === 'typed-link' && $conversion['status'] === 'ok') {
             $allowCustomText = $fieldAudit->rawSettings['allowCustomText'] ?? true;
@@ -866,7 +1140,7 @@ class ContentMigrationService extends Component
         if (!is_string($type) || !in_array($type, $targetField->types, true)) {
             return [
                 'status' => 'unsupported',
-                'warnings' => [sprintf('Prepared native Link field does not allow the %s link type.', (string)$type)],
+                'warnings' => [sprintf('Prepared native Link field does not allow the %s link type. Enable it in the settings of the native field and run the content migration again.', (string)$type)],
                 'backup' => $conversion['backup'],
             ];
         }
@@ -891,6 +1165,58 @@ class ContentMigrationService extends Component
             }
             $payload['value'] = $normalized;
             $conversion['summary']['value'] = $normalized;
+        }
+
+        if ($sourceKind === 'hyper') {
+            [$customPayload, $lostAttributes] = $this->mapCustomAttributes(
+                $conversion['customAttributes'] ?? null,
+                (string)($payload['class'] ?? ''),
+                property_exists($targetField, 'advancedFields'),
+            );
+            $payload = [...$payload, ...$customPayload];
+            // Craft rewrites characters like the colon in `md:flex`, also in the link's own classes.
+            if (property_exists($targetField, 'advancedFields') && !$this->isKeptByCraft((string)($payload['class'] ?? ''))) {
+                unset($payload['class']);
+                $lostAttributes = array_values(array_unique([...$lostAttributes, 'class']));
+            }
+            if ($lostAttributes !== []) {
+                // Without the words "native Link field", which tell the guide that a field setting solves it.
+                $conversion['lostAttributes'] = $lostAttributes;
+                $conversion['lostAttributesWarning'] = sprintf(
+                    'Craft links cannot hold these attributes of the Hyper link: %s. Move them to your template if you need them, remove them from the Hyper link and run the content migration again.',
+                    implode(', ', $lostAttributes),
+                );
+                $conversion['warnings'][] = $conversion['lostAttributesWarning'];
+            }
+
+            if (!empty($payload['label']) && property_exists($targetField, 'showLabelField') && !$targetField->showLabelField) {
+                unset($payload['label']);
+                $conversion['warnings'][] = 'Prepared native Link field cannot store the Hyper text. Turn on “Show the Label field” in the settings of the native field and run the content migration again.';
+            }
+
+            foreach (self::ADVANCED_FIELD_LABELS as $attribute => $label) {
+                if (empty($payload[$attribute])) {
+                    continue;
+                }
+
+                if (!property_exists($targetField, 'advancedFields')) {
+                    if ($attribute === 'target' && property_exists($targetField, 'showTargetField') && $targetField->showTargetField) {
+                        continue;
+                    }
+                    // This Craft version has no place for the attribute, so a warning could never be resolved.
+                    unset($payload[$attribute]);
+                } elseif (!in_array($attribute, $targetField->advancedFields, true)) {
+                    unset($payload[$attribute]);
+                    $conversion['warnings'][] = sprintf(
+                        'Prepared native Link field cannot store the Hyper %1$s. Enable %1$s under Advanced Fields of the native field and run the content migration again.',
+                        $label,
+                    );
+                }
+            }
+
+            if (empty($payload['download'])) {
+                unset($payload['filename']);
+            }
         }
 
         if ($sourceKind === 'typed-link') {
@@ -934,10 +1260,95 @@ class ContentMigrationService extends Component
         return $conversion;
     }
 
+    /**
+     * Nobody can edit a revision, so custom attributes that get lost there do not hold up the field.
+     * They are reported apart from the warnings.
+     */
+    private function allowAttributeLossInRevision(array $conversion, ElementInterface $element): array
+    {
+        if (!empty($conversion['lostAttributes']) && $this->rootElement($element)->getIsRevision()) {
+            $conversion['warnings'] = array_values(array_diff($conversion['warnings'], [$conversion['lostAttributesWarning']]));
+            $conversion['lostInRevision'] = $conversion['lostAttributes'];
+        }
+
+        return $conversion;
+    }
+
+    /**
+     * The element that a nested element is edited in, or the element itself.
+     */
+    public function rootElement(ElementInterface $element): ElementInterface
+    {
+        while ($element instanceof NestedElementInterface && ($owner = $element->getOwner()) !== null) {
+            $element = $owner;
+        }
+
+        return $element;
+    }
+
+    /**
+     * Gives custom attributes of a Hyper link the place that a native link has for them. As in Hyper,
+     * they replace the link's own value but add to its classes.
+     *
+     * @return array{0: array<string, mixed>, 1: string[]} The payload, and the names that have no place in it
+     */
+    private function mapCustomAttributes(mixed $rows, string $ownClass, bool $hasAdvancedFields): array
+    {
+        $attributes = [];
+        foreach (is_array($rows) ? $rows : [] as $row) {
+            $name = is_array($row) && is_scalar($row['attribute'] ?? null) ? trim((string)$row['attribute']) : '';
+            if ($name !== '') {
+                $value = $row['value'] ?? '';
+                $attributes[strtolower($name)] = [$name, is_scalar($value) ? trim((string)$value) : ''];
+            }
+        }
+
+        $payload = [];
+        $lost = [];
+        foreach ($attributes as $key => [$name, $value]) {
+            $native = match ((string)$key) {
+                'title', 'id' => [$key => $value],
+                'aria-label' => ['ariaLabel' => $value],
+                'rel' => ['rel' => $this->normalizeSpaces($value)],
+                'class' => ['class' => $value === '' ? '' : $this->normalizeSpaces("$ownClass $value")],
+                'target' => ['target' => strtolower($value) === '_blank' ? '_blank' : ''],
+                'download' => ['download' => true, ...($value === '' ? [] : ['filename' => $value])],
+                default => [],
+            };
+
+            $hasPlace = $hasAdvancedFields && $native !== [] && property_exists(LinkData::class, array_key_first($native));
+            // Craft drops empty values and rewrites characters like the colon in `md:flex`.
+            $isKept = array_filter($native) === $native && match ((string)$key) {
+                'id' => Html::id($value) === $value,
+                'class', 'rel' => $this->isKeptByCraft(reset($native)),
+                default => true,
+            };
+
+            if ($hasPlace && $isKept) {
+                $payload = [...$payload, ...$native];
+            } else {
+                $lost[] = $name;
+            }
+        }
+
+        return [$payload, $lost];
+    }
+
+    private function isKeptByCraft(string $tokens): bool
+    {
+        return array_filter(explode(' ', $this->normalizeSpaces($tokens)), static fn($token) => $token !== '' && Html::id($token) !== $token) === [];
+    }
+
+    private function normalizeSpaces(string $value): string
+    {
+        return implode(' ', array_unique(preg_split('/\s+/', $value, -1, PREG_SPLIT_NO_EMPTY)));
+    }
+
     private function convertTypedLinkValue(mixed $value, ?int $elementSiteId = null): array
     {
         $backup = $this->backupPayload($value);
         $warnings = [];
+        $isDead = false;
         $payload = $this->readTypedLinkProperty($value, 'payload');
         if (is_string($payload)) {
             $decoded = $this->decodeSerializedJson($payload);
@@ -970,22 +1381,17 @@ class ContentMigrationService extends Component
         }
 
         if (in_array($nativeType, ['asset', 'category', 'entry'], true)) {
-            if (!$element) {
+            $isDead = !$element;
+            $linkValue = $element
+                ? $this->elementReference($nativeType, (int)$element->getCanonicalId(), (int)$element->siteId)
+                : $this->deadElementReference($nativeType, $linkedId, $linkedSiteId);
+            if ($linkValue === null) {
                 return [
                     'status' => 'unsupported',
                     'warnings' => ['Linked element is missing or invalid.'],
                     'backup' => $backup,
                 ];
             }
-
-            if (is_numeric($linkedSiteId) && is_numeric($elementSiteId) && (int)$linkedSiteId !== (int)$elementSiteId) {
-                $warnings[] = sprintf(
-                    'Typed Link linkedSiteId %d differs from owner siteId %d; Craft native Link stores the element ID only.',
-                    (int)$linkedSiteId,
-                    (int)$elementSiteId
-                );
-            }
-            $linkValue = $element->id;
         } elseif (!is_string($linkValue) || trim($linkValue) === '') {
             return [
                 'status' => 'unsupported',
@@ -1017,6 +1423,7 @@ class ContentMigrationService extends Component
                 'target' => $advanced['target'],
             ],
             'warnings' => $warnings,
+            'isDead' => $isDead,
             'backup' => $backup,
         ];
     }
@@ -1087,10 +1494,11 @@ class ContentMigrationService extends Component
             default => null,
         };
 
-        if (!$elementId) {
-            return null;
-        }
+        return $elementId ? $this->findLinkedElement($type, $elementId, $siteId) : null;
+    }
 
+    protected function findLinkedElement(string $type, int $elementId, mixed $siteId): ?ElementInterface
+    {
         $elementClass = match ($type) {
             'asset' => Asset::class,
             'category' => Category::class,

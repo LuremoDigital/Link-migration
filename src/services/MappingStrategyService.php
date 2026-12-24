@@ -98,7 +98,7 @@ class MappingStrategyService extends Component
             $this->mapTypedLinkSettings($decision, $settings, $availableSources, $capabilities);
         } else {
             $decision->showLabelField = true;
-            $decision->advancedFields = ['label', 'target', 'urlSuffix', 'title', 'class', 'id', 'rel'];
+            $decision->advancedFields = ['label', 'target', 'urlSuffix', 'title', 'class', 'id', 'rel', 'ariaLabel'];
         }
 
         if ($decision->unsupportedReasons !== []) {

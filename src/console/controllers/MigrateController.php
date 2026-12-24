@@ -17,6 +17,8 @@ class MigrateController extends Controller
     public bool $verbose = false;
     public bool $createBackup = false;
     public bool $acknowledgeMismatches = false;
+    /** @var bool Whether finalize gives each native field the handle of its source field in the layouts. */
+    public bool $keepHandles = false;
     public int $batchSize = 100;
     public bool $applyProjectConfig = true;
 
@@ -30,6 +32,7 @@ class MigrateController extends Controller
         $options[] = 'verbose';
         $options[] = 'createBackup';
         $options[] = 'acknowledgeMismatches';
+        $options[] = 'keepHandles';
         $options[] = 'batchSize';
         $options[] = 'applyProjectConfig';
 
@@ -130,7 +133,7 @@ class MigrateController extends Controller
     public function actionAll(): int
     {
         $this->stderr(
-            "`all` is no longer part of the recommended production workflow. Run `audit`, `prepare-fields`, `content`, and `finalize` explicitly.\n",
+            "`all` is no longer part of the recommended production workflow. Run `php craft link-migrator` for a guided migration, or `audit`, `prepare-fields`, `content`, and `finalize` explicitly.\n",
             Console::FG_RED
         );
         return ExitCode::UNSPECIFIED_ERROR;
@@ -188,6 +191,7 @@ class MigrateController extends Controller
             'field' => $this->field,
             'dryRun' => $this->dryRun,
             'force' => $this->force,
+            'keepHandles' => $this->keepHandles,
         ]);
 
         $plugin->getReport()->writeCutoverResult($report, $result, $this);
