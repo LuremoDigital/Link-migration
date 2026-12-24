@@ -120,7 +120,7 @@ URL, entry, asset, category, email and phone links move with their text and sett
 | Hyper links with custom fields | They hold up their field, even if the custom fields are empty. | Store the data somewhere else, and replace the link with one of a link type without custom fields. |
 | Hyper links with custom attributes, such as `data-track` | They hold up their field, except in old revisions. There, the attributes are missing if someone restores the revision. | Add the attributes in your template if you need them, and remove them from the link. |
 | Links with a text but no destination, such as Hyper's Passive type | They hold up their field, except in old revisions. There, the guide shows the texts, and they are missing if someone restores the revision. | Give the link a destination, or move the text to another field and clear the link. |
-| Links to something that was deleted | They are copied with their text and lead nowhere, as before. | Repair them now or later. |
+| Links to something that was deleted | They are copied with their text and lead nowhere, as before. In a Typed Link field, a link to something that was deleted for good counts as a link without a destination. | Repair them now or later. |
 
 “Holds up” means that the field cannot be switched over until you fix the link and run the guide again. Your other fields can go ahead.
 

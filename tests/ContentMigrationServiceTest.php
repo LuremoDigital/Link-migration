@@ -17,6 +17,37 @@ final class LegacyTargetLinkFieldFixture extends Link
     public bool $showTargetField = true;
 }
 
+final class TypedLinkFieldFixture
+{
+    public bool $required = false;
+
+    public function __construct(public string $handle)
+    {
+    }
+}
+
+final class TypedLinkFixture extends \yii\base\Model
+{
+    public ?int $linkedId = null;
+    public ?string $customText = null;
+    private object $field;
+
+    public function getField(): object
+    {
+        return $this->field;
+    }
+
+    public function setField(object $field): void
+    {
+        $this->field = $field;
+    }
+
+    public function getLinkType(): object
+    {
+        return (object)['name' => 'entry'];
+    }
+}
+
 final class ContentMigrationServiceTest extends TestCase
 {
     private mixed $previousApp;
@@ -546,6 +577,72 @@ final class ContentMigrationServiceTest extends TestCase
         self::assertNull($method->invoke($service, $value, $element(false)));
         self::assertSame('Hello', $method->invoke($service, $value, $element(true)));
         self::assertSame('Hello', $method->invoke($service, $value, $nested));
+    }
+
+    public function testReadsATypedLinkThatWouldSerializeAsEmpty(): void
+    {
+        $link = new TypedLinkFixture(['linkedId' => 7, 'customText' => 'Go 🚀']);
+        $element = $this->createStub(ElementInterface::class);
+        $element->method('getFieldValue')->willReturn($link);
+        $element->method('getSerializedFieldValues')->willReturn(['cta' => '{"type":"entry","linkedId":null,"payload":null}']);
+
+        self::assertSame(
+            ['type' => 'entry', 'linkedId' => 7, 'customText' => 'Go 🚀'],
+            (new \ReflectionMethod(ContentMigrationService::class, 'getStoredFieldValue'))->invoke(
+                new ContentMigrationService(),
+                $element,
+                new FieldAudit(['sourceKind' => 'typed-link']),
+                ['runtimeHandle' => 'cta'],
+            ),
+        );
+    }
+
+    public function testSavingKeepsTypedLinksToDeletedElements(): void
+    {
+        class_exists('lenz\\linkfield\\fields\\LinkField') || class_alias(TypedLinkFieldFixture::class, 'lenz\\linkfield\\fields\\LinkField');
+        $filled = new TypedLinkFieldFixture('filled');
+        $empty = new TypedLinkFieldFixture('empty');
+        $layout = $this->createStub(\craft\models\FieldLayout::class);
+        $layout->method('getCustomFields')->willReturn([$filled, $empty, new Link(['handle' => 'native'])]);
+        $element = $this->createStub(ElementInterface::class);
+        $element->method('getFieldLayout')->willReturn($layout);
+        $element->method('getFieldValue')->willReturnMap([
+            ['filled', new TypedLinkFixture(['field' => $filled, 'linkedId' => 7])],
+            ['empty', new TypedLinkFixture(['field' => $empty])],
+        ]);
+
+        $duringSave = null;
+        $previousApp = \Craft::$app;
+        \Craft::$app = new class(function() use (&$duringSave, $filled, $empty) {
+            $duringSave = [$filled->required, $empty->required];
+            throw new \RuntimeException('Save failed.');
+        }) {
+            public function __construct(private readonly \Closure $save)
+            {
+            }
+
+            public function getElements(): self
+            {
+                return $this;
+            }
+
+            public function saveElement(): bool
+            {
+                return ($this->save)();
+            }
+        };
+
+        try {
+            (new \ReflectionMethod(ContentMigrationService::class, 'saveKeepingTypedLinks'))->invoke(new ContentMigrationService(), $element);
+            self::fail('The error of the save should pass through.');
+        } catch (\RuntimeException $e) {
+            self::assertSame('Save failed.', $e->getMessage());
+        } finally {
+            \Craft::$app = $previousApp;
+        }
+
+        self::assertSame([true, false], $duringSave);
+        self::assertFalse($filled->required);
     }
 
     public function testValuesWithoutTextOrDestinationStayEmpty(): void
