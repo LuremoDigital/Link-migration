@@ -307,6 +307,9 @@ class AuditService extends Component
                     method_exists($field, 'getSettings') ? $field->getSettings() : []
                 ),
             );
+            if ($sourceKind === 'hyper') {
+                $settings = $this->resolveHyperLinkTypes($field, $settings);
+            }
             $linkTypes = $this->extractLinkTypes($settings, $sourceKind);
             $fieldLayouts = $this->extractCustomFieldLayouts($settings);
             $multi = (bool)($settings['multipleLinks'] ?? $settings['allowMultiple'] ?? false);
@@ -485,6 +488,24 @@ class AuditService extends Component
     private function mergeFieldSettings(array $stored, array $hydrated): array
     {
         return array_merge($hydrated, $stored);
+    }
+
+    /**
+     * Hyper 3 stores `linkTypes: []` on a field that uses a shared Link Type Config, and
+     * renames stock handles while loading the types a field owns. Only the field itself
+     * knows the link types, and the handles, that its values refer to. Hyper 2 has no
+     * shared configs, so its stored settings stay the source.
+     */
+    private function resolveHyperLinkTypes(object $field, array $settings): array
+    {
+        if (property_exists($field, 'linkTypeConfig')) {
+            $settings['linkTypes'] = array_map(
+                static fn(object $linkType): array => $linkType->getSettingsConfigForDb(),
+                $field->getLinkTypes(),
+            );
+        }
+
+        return $settings;
     }
 
     private function nativeLinkCapabilities(): array

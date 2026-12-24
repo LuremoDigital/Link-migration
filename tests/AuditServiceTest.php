@@ -438,6 +438,52 @@ PHP,
         ], 'typed-link'));
     }
 
+    public function testResolvesHyper3LinkTypesFromTheField(): void
+    {
+        $settings = $this->resolveHyperLinkTypes(new class() {
+            public string $linkTypeConfig = '0ce3eacd-f0fa-4a32-94b2-022acc6c8fa8';
+
+            public function getLinkTypes(): array
+            {
+                return array_map(static fn(array $config): object => new class($config) {
+                    public function __construct(private readonly array $config)
+                    {
+                    }
+
+                    public function getSettingsConfigForDb(): array
+                    {
+                        return $this->config;
+                    }
+                }, [
+                    ['type' => 'verbb\\hyper\\links\\Url', 'handle' => 'url', 'enabled' => true],
+                    ['type' => 'verbb\\hyper\\links\\Email', 'handle' => 'email', 'enabled' => false],
+                    ['type' => 'verbb\\hyper\\links\\Entry', 'handle' => 'product-page', 'enabled' => true],
+                ]);
+            }
+        }, ['linkTypes' => []]);
+
+        self::assertSame(['url', 'email', 'product-page'], array_column($settings['linkTypes'], 'handle'));
+        self::assertSame(['url', 'entry'], $this->extractLinkTypes($settings));
+    }
+
+    public function testKeepsStoredHyper2LinkTypes(): void
+    {
+        $settings = ['linkTypes' => [
+            ['type' => 'verbb\\hyper\\links\\Url', 'handle' => 'default-verbb-hyper-links-url', 'enabled' => true],
+            ['type' => 'verbb\\hyper\\links\\Email', 'handle' => 'default-verbb-hyper-links-email', 'enabled' => false],
+        ]];
+
+        $resolved = $this->resolveHyperLinkTypes(new class() {
+            public function getLinkTypes(): array
+            {
+                throw new \LogicException('Hyper 2 fields own their stored link types.');
+            }
+        }, $settings);
+
+        self::assertSame($settings, $resolved);
+        self::assertSame(['url'], $this->extractLinkTypes($resolved));
+    }
+
     public function testMissingAdvancedFieldsCapabilityIsSafe(): void
     {
         $method = new \ReflectionMethod(AuditService::class, 'nativeAdvancedFields');
@@ -457,6 +503,18 @@ PHP,
         ]);
 
         self::assertNull($settings['typeSettings']['entry']['sources']);
+    }
+
+    private function resolveHyperLinkTypes(object $field, array $settings): array
+    {
+        return (new \ReflectionMethod(AuditService::class, 'resolveHyperLinkTypes'))
+            ->invoke(new AuditService(), $field, $settings);
+    }
+
+    private function extractLinkTypes(array $settings): array
+    {
+        return (new \ReflectionMethod(AuditService::class, 'extractLinkTypes'))
+            ->invoke(new AuditService(), $settings);
     }
 
     private function scan(array $files, array $sourceFieldHandles = ['cta']): array
