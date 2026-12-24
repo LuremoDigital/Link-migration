@@ -21,6 +21,8 @@ class FieldPlan extends Model
     public const STEP_WAIT = 'wait';
     /** The source field has left the layouts before its content was copied here. */
     public const STEP_TOO_EARLY = 'tooEarly';
+    /** The field was switched over, but no field layout has its native field anymore. */
+    public const STEP_MISSING = 'missing';
     public const STEP_CONTENT = 'content';
     public const STEP_FINALIZE = 'finalize';
     public const STEP_DONE = 'done';

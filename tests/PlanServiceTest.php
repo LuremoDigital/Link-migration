@@ -40,6 +40,8 @@ final class PlanServiceTest extends TestCase
             'source field is back after the switch' => [FieldPlan::STEP_CONTENT, ['phase' => FieldMapping::PHASE_FINALIZED] + $prepared],
             'unsupported' => [FieldPlan::STEP_UNSUPPORTED, ['isSupported' => false]],
             'switched over' => [FieldPlan::STEP_DONE, ['isInUse' => false, 'isContentVerified' => true] + $prepared],
+            'switched over, but the native field left the layouts' => [FieldPlan::STEP_MISSING, ['isInUse' => false, 'isContentVerified' => true, 'isPlaced' => false] + $prepared],
+            'switched over, but another field took the handle' => [FieldPlan::STEP_MISSING, ['isInUse' => false, 'isContentVerified' => true, 'isMapped' => false] + $prepared],
             'final layout was deployed before the copy' => [FieldPlan::STEP_TOO_EARLY, ['isInUse' => false, 'isPlaced' => true]],
             'final layout was deployed with problems left' => [FieldPlan::STEP_TOO_EARLY, ['isInUse' => false, 'phase' => FieldMapping::PHASE_CONTENT_MIGRATED] + $prepared],
             'never used' => [FieldPlan::STEP_UNUSED, ['isInUse' => false]],

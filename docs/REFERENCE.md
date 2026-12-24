@@ -131,6 +131,8 @@ Do not deploy the switch before the content is copied and checked everywhere. Ap
 
 The text, new-tab setting, URL suffix, title, ARIA label, class, ID and `rel` move along. The label and the new-tab setting need Craft 5.5 or later. The URL suffix, title, ARIA label, class, ID and `rel` need Craft 5.6 or later.
 
+If the native field cannot store the text or another setting of a link, for example because **Show the Label field** or **Target** is off, you get a warning that names the setting. Turn it on in the native field and run `content` again.
+
 ### Hyper custom attributes
 
 `title`, `aria-label`, `class`, `id`, `rel`, `target` (only `_blank`) and `download` move to the matching setting of the native link. For `download`, first enable **Download** under **Advanced Fields** in the settings of the native field. This needs Craft 5.7 or later.

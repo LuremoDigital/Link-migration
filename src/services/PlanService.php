@@ -50,7 +50,8 @@ class PlanService extends Component
     ): string {
         if (!$isInUse) {
             return match (true) {
-                $isContentVerified => FieldPlan::STEP_DONE,
+                $isContentVerified && $isMapped && $isPlaced => FieldPlan::STEP_DONE,
+                $isContentVerified => FieldPlan::STEP_MISSING,
                 $isPlaced => FieldPlan::STEP_TOO_EARLY,
                 default => FieldPlan::STEP_UNUSED,
             };
