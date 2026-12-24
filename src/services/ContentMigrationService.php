@@ -14,6 +14,9 @@ use craft\elements\db\ElementQuery;
 use craft\events\ElementEvent;
 use craft\events\RevisionEvent;
 use craft\fields\data\LinkData;
+use craft\fields\linktypes\Email;
+use craft\fields\linktypes\Phone;
+use craft\fields\linktypes\Url;
 use craft\helpers\Html;
 use craft\services\Elements;
 use craft\services\Revisions;
@@ -1223,14 +1226,14 @@ class ContentMigrationService extends Component
         }
 
         if (in_array($type, ['email', 'tel', 'url'], true)) {
-            $linkTypeClass = \craft\fields\Link::types()[$type] ?? null;
-            $linkType = $linkTypeClass ? new $linkTypeClass($targetField->typeSettings[$type] ?? []) : null;
+            // Not `Link::types()`, which is private before Craft 5.10.
+            $linkTypeClass = ['email' => Email::class, 'tel' => Phone::class, 'url' => Url::class][$type];
+            $linkType = new $linkTypeClass($targetField->typeSettings[$type] ?? []);
             $value = $payload['value'] ?? null;
             $error = null;
-            $normalized = is_scalar($value) && $linkType ? $linkType->normalizeValue((string)$value) : '';
+            $normalized = is_scalar($value) ? $linkType->normalizeValue((string)$value) : '';
             if (
                 !is_scalar($value) ||
-                !$linkType ||
                 !$linkType->validateValue($normalized, $error) ||
                 strlen($normalized) > $targetField->maxLength
             ) {
