@@ -734,9 +734,17 @@ class ContentMigrationService extends Component
      */
     private function readTypedLink(mixed $link): mixed
     {
-        return $link instanceof Model && method_exists($link, 'getLinkType')
-            ? ['type' => $link->getLinkType()->name, ...$link->getAttributes()]
-            : $link;
+        if (!$link instanceof Model || !method_exists($link, 'getLinkType')) {
+            return $link;
+        }
+
+        $value = ['type' => $link->getLinkType()->name, ...$link->getAttributes()];
+        // Typed Link ignores the stored site if the field does not allow links to other sites.
+        if (method_exists($link, 'getSiteId')) {
+            $value['linkedSiteId'] = $link->getSiteId();
+        }
+
+        return $value;
     }
 
     /**
