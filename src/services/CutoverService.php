@@ -33,7 +33,8 @@ class CutoverService extends Component
                     throw new \RuntimeException('Field has not been prepared.');
                 }
 
-                if ($mapping->phase === FieldMapping::PHASE_FINALIZED) {
+                // A source field that is back in a layout, for example in older project config, needs a new check.
+                if ($mapping->phase === FieldMapping::PHASE_FINALIZED && $fieldAudit->containers === []) {
                     $result->finalized[] = [
                         'field' => $fieldAudit->handle,
                         'target' => $mapping->targetHandle,
