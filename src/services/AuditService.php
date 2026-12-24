@@ -6,6 +6,7 @@ use Craft;
 use craft\base\Component;
 use craft\db\Query;
 use craft\fields\Link;
+use craft\fields\MissingField;
 use craft\fields\linktypes\Url;
 use craft\services\ElementSources;
 use luremo\linkmigrator\LinkMigrator;
@@ -313,7 +314,9 @@ class AuditService extends Component
             $linkTypes = $this->extractLinkTypes($settings, $sourceKind);
             $fieldLayouts = $this->extractCustomFieldLayouts($settings);
             $multi = (bool)($settings['multipleLinks'] ?? $settings['allowMultiple'] ?? false);
-            $sourcePluginAvailable = $sourceKind !== 'typed-link' || $this->typedLinkPluginAvailable($field);
+            $sourcePluginAvailable = $sourceKind === 'typed-link'
+                ? $this->typedLinkPluginAvailable($field)
+                : !$field instanceof MissingField;
 
             $audit = new FieldAudit([
                 'fieldId' => (int)$field->id,
@@ -342,7 +345,7 @@ class AuditService extends Component
                 );
             if (!$sourcePluginAvailable) {
                 $audit->mapping->status = MappingDecision::STATUS_UNSUPPORTED;
-                $audit->mapping->unsupportedReasons[] = 'Typed Link Field is not installed and enabled, so its values cannot be hydrated for migration.';
+                $audit->mapping->unsupportedReasons[] = ($sourceKind === 'typed-link' ? 'Typed Link Field' : 'Hyper') . ' is not installed and enabled, so its values cannot be hydrated for migration.';
             }
             foreach ($this->layoutHandles($audit->containers, $audit->uid) as $handles) {
                 array_push($audit->layoutHandles, ...$handles);
@@ -356,12 +359,12 @@ class AuditService extends Component
                     );
                 }
             }
+            if ($this->isUsedInsideAnotherField($audit->containers)) {
+                $audit->mapping->status = MappingDecision::STATUS_UNSUPPORTED;
+                $audit->mapping->unsupportedReasons[] = 'The field is used inside the links of a Hyper field or the blocks of a Vizy field. Link Migrator cannot read or copy the links stored there.';
+            }
             $audit->warnings = $audit->mapping->warnings;
 
-            $fieldsByHandle[$audit->handle] = $audit;
-        }
-
-        foreach ($this->recoverMigratedLinkFields($fieldHandle, array_keys($fieldsByHandle)) as $audit) {
             $fieldsByHandle[$audit->handle] = $audit;
         }
 
@@ -396,6 +399,23 @@ class AuditService extends Component
         )), $layouts);
     }
 
+    /**
+     * Hyper links and Vizy blocks have a field layout and are elements, but their content is in the value
+     * of the field that holds them. An element query finds none, so the field would count as verified.
+     */
+    private function isUsedInsideAnotherField(array $layouts): bool
+    {
+        foreach ($layouts as $layout) {
+            foreach (['verbb\\hyper\\base\\Link', 'verbb\\vizy\\elements\\Block'] as $class) {
+                if (is_a((string)$layout->type, $class, true)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
     private function sourceKind(object $field, string $storedType): ?string
     {
         if ($this->isTypedLinkType($storedType) || $this->isTypedLinkType($field::class)) {
@@ -406,6 +426,8 @@ class AuditService extends Component
             is_a($field, 'verbb\\hyper\\fields\\HyperField', true)
             || is_a($field, 'verbb\\hyper\\fields\\Hyper', true)
             || str_contains($field::class, '\\hyper\\fields\\')
+            // Craft loads the field as a missing field while Hyper is disabled or not installed.
+            || str_starts_with($storedType, 'verbb\\hyper\\fields\\')
         ) ? 'hyper' : null;
     }
 
@@ -588,95 +610,6 @@ class AuditService extends Component
         }
 
         return $containers;
-    }
-
-    /**
-     * @return FieldAudit[]
-     */
-    private function recoverMigratedLinkFields(?string $fieldHandle, array $existingHandles): array
-    {
-        $baseDir = Craft::getAlias('@storage/runtime/link-migrator');
-        if (!$baseDir || !is_dir($baseDir)) {
-            return [];
-        }
-
-        $reports = glob($baseDir . DIRECTORY_SEPARATOR . '*-fields.json') ?: [];
-        rsort($reports, SORT_STRING);
-
-        $recovered = [];
-        foreach ($reports as $reportPath) {
-            $payload = json_decode((string)file_get_contents($reportPath), true);
-            if (!is_array($payload)) {
-                continue;
-            }
-
-            foreach (($payload['migrated'] ?? []) as $item) {
-                $handle = $item['field'] ?? null;
-                if (!is_string($handle) || $handle === '') {
-                    continue;
-                }
-
-                if ($fieldHandle && $handle !== $fieldHandle) {
-                    continue;
-                }
-
-                if (in_array($handle, $existingHandles, true)) {
-                    continue;
-                }
-
-                if (isset($recovered[$handle])) {
-                    continue;
-                }
-
-                $field = $this->findFieldByHandle($handle);
-                if (!$field || !$field instanceof Link) {
-                    continue;
-                }
-
-                $mapping = new MappingDecision([
-                    'status' => (string)($item['status'] ?? MappingDecision::STATUS_PARTIAL),
-                    'craftLinkTypes' => $field->types,
-                    'advancedFields' => $this->nativeAdvancedFields($field),
-                ]);
-
-                $audit = new FieldAudit([
-                    'fieldId' => (int)$field->id,
-                    'uid' => (string)$field->uid,
-                    'handle' => (string)$field->handle,
-                    'name' => (string)$field->name,
-                    'multi' => false,
-                    'allowedHyperTypes' => $field->types,
-                    'containers' => $this->discoverContainers($field),
-                    'rawSettings' => method_exists($field, 'getSettings') ? $field->getSettings() : [],
-                ]);
-                $audit->mapping = $mapping;
-                $audit->warnings = $mapping->warnings;
-
-                $recovered[$handle] = $audit;
-            }
-        }
-
-        return array_values($recovered);
-    }
-
-    private function nativeAdvancedFields(object $field): array
-    {
-        if (property_exists($field, 'advancedFields')) {
-            return (array)$field->advancedFields;
-        }
-
-        return property_exists($field, 'showTargetField') && $field->showTargetField ? ['target'] : [];
-    }
-
-    private function findFieldByHandle(string $handle): ?object
-    {
-        foreach (Craft::$app->getFields()->getAllFields(false) as $field) {
-            if ((string)$field->handle === $handle) {
-                return $field;
-            }
-        }
-
-        return null;
     }
 
     private function findCodeReferences(): array

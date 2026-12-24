@@ -88,7 +88,7 @@ class FieldMigrationService extends Component
                     ));
                 }
 
-                $this->attachPreparedFieldToLayouts($existing, $persistedTargetField);
+                // Before the layouts, so that a run after a failed one continues with this field instead of a second one.
                 $mapping = LinkMigrator::$plugin->getState()->savePreparedFieldMapping([
                     'sourceFieldId' => (int)$existing->id,
                     'sourceFieldUid' => (string)$existing->uid,
@@ -97,6 +97,7 @@ class FieldMigrationService extends Component
                     'targetFieldUid' => (string)$persistedTargetField->uid,
                     'targetHandle' => (string)$persistedTargetField->handle,
                 ]);
+                $this->attachPreparedFieldToLayouts($existing, $persistedTargetField);
 
                 $result->migrated[] = [
                     'field' => $fieldAudit->handle,

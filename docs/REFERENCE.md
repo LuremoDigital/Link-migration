@@ -142,11 +142,14 @@ Other attributes, and values that Craft would change, such as the class `md:flex
 ### Links that need a closer look
 
 - **Deleted elements:** the link is copied with its text and has no URL, just like the source link. The report counts these under `deadLinks`. `.label` still returns the text, so check `.url` before you show the link.
-- **Cleared links:** a Hyper link that was cleared after it was copied is cleared in the native field too. For Typed Link you get a warning, which holds up the field until you clear the native field yourself. A native link that you filled in by hand, next to an empty source field, stays as it is.
+- **Cleared links:** a Hyper link that was cleared after it was copied is cleared in the native field too. For Typed Link you get a warning, which holds up the field until you clear the native field yourself. A native link that you filled in by hand, next to an empty source field, stays as it is. The same goes for a native link whose Hyper value was dropped by Craft, because the entry was saved while the source field was not in its layout.
 - **No destination:** a link with only a text, such as Hyper's Passive type, is not copied, because Craft stores nothing without a destination. It gives a warning and holds up `finalize` until you give it a destination or clear it. In old revisions it does not hold it up: the report lists the texts under `revisionTexts`. A link without a text and a destination counts as empty and gives no warning, even if it has a title, an ARIA label or custom fields.
 
 ### Typed Link Field
 
+- When a linked element is deleted for good, Typed Link only keeps the text of the link. That is a link without a destination, as described above. In the Control Panel the field then looks empty. Choose a new destination, or save the entry to clear the text. If the element cache of the field is on, the old address can be left too. Then the link holds up the field in old revisions as well.
+- Typed Link has no URL for a link to an element that is disabled, pending or expired. The `.url` of a native link does have one. Where such links must stay hidden, use `getUrl(false)` on Craft 5.10 or later, or check `.element.status`.
+- If the field does not allow links to other sites, each link points to the site of its own entry, as in Typed Link.
 - The default text of the field becomes the label of links without a text of their own.
 - Custom query strings become the URL suffix, with a `?` in front if it was missing.
 - Automatic `noopener noreferrer` moves to `rel` for links that open in a new tab.
