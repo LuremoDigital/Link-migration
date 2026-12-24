@@ -140,7 +140,7 @@ Other attributes, and values that Craft would change, such as the class `md:flex
 ### Links that need a closer look
 
 - **Deleted elements:** the link is copied with its text and has no URL, just like the source link. The report counts these under `deadLinks`. `.label` still returns the text, so check `.url` before you show the link.
-- **No destination:** a link with only a text, such as Hyper's Passive type, is skipped as an empty value. Its text is not copied, and it does not give a warning.
+- **No destination:** a link with only a text, such as Hyper's Passive type, is not copied, because Craft stores nothing without a destination. It gives a warning and holds up `finalize` until you give it a destination or clear it. In old revisions it does not hold it up: the report lists the texts under `revisionTexts`. A link without a text and a destination counts as empty and gives no warning, even if it has a title, an ARIA label or custom fields.
 
 ### Typed Link Field
 

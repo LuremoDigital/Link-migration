@@ -253,12 +253,12 @@ class AuditService extends Component
         ],
         [
             'pattern' => 'verbb\\hyper\\links\\',
-            'replacement' => 'entry, asset, category, email, phone, url',
+            'replacement' => 'entry, asset, category, email, tel, url',
             'reason' => 'Hyper type checks often use class names; Craft LinkData `.type` uses short handles.',
         ],
         [
             'pattern' => 'verbb\\\\hyper\\\\links\\\\',
-            'replacement' => 'entry, asset, category, email, phone, url',
+            'replacement' => 'entry, asset, category, email, tel, url',
             'reason' => 'Escaped Hyper class-name checks in PHP strings must be rewritten to Craft LinkData short handles.',
         ],
         [

@@ -17,6 +17,8 @@ class ContentMigrationResult extends Model
     public array $deadLinks = [];
     /** Links in revisions that are copied without the custom attributes that Craft cannot hold. */
     public array $revisionLosses = [];
+    /** Texts of links without a destination in revisions. Craft cannot hold them, so they are not copied. */
+    public array $revisionTexts = [];
     public int $migratedCount = 0;
     public int $skippedCount = 0;
     public int $warningCount = 0;
@@ -24,6 +26,7 @@ class ContentMigrationResult extends Model
     public int $backupCount = 0;
     public int $deadLinkCount = 0;
     public int $revisionLossCount = 0;
+    public int $revisionTextCount = 0;
 
     public function addMigrated(array $item): void
     {
@@ -65,6 +68,12 @@ class ContentMigrationResult extends Model
     {
         $this->revisionLossCount++;
         $this->pushSample($this->revisionLosses, $item);
+    }
+
+    public function addRevisionText(array $item): void
+    {
+        $this->revisionTextCount++;
+        $this->pushSample($this->revisionTexts, $item);
     }
 
     public function detailLimit(): int

@@ -126,6 +126,19 @@ class ContentMigrationService extends Component
                                 continue;
                             }
 
+                            $lostText = $this->textLostInRevision($value, $element);
+                            if ($lostText !== null) {
+                                $this->writeWarningBackup($result, $options, $fieldAudit->handle, $element, $this->backupPayload($value));
+                                $result->addRevisionText([
+                                    'field' => $fieldAudit->handle,
+                                    'elementId' => $element->id,
+                                    'siteId' => $element->siteId,
+                                    'text' => $lostText,
+                                ]);
+                                $this->recordSkipped($result, $options, $fieldAudit->handle, $fieldAudit->uid, $element, 'Text without a destination in an old revision.');
+                                continue;
+                            }
+
                             $conversion = $this->convertSourceValue($fieldAudit, $value, $element->siteId);
                             if ($conversion['status'] === 'ok') {
                                 $conversion = $this->validateTargetPayload($conversion, $targetField, $fieldAudit->sourceKind);
@@ -267,7 +280,11 @@ class ContentMigrationService extends Component
                     }
 
                     $value = $this->getStoredFieldValue($element, $fieldAudit, $fieldContext);
-                    if ($this->isNativeLinkValue($value) || $this->isEmptyHyperValue($value)) {
+                    if (
+                        $this->isNativeLinkValue($value) ||
+                        $this->isEmptyHyperValue($value) ||
+                        $this->textLostInRevision($value, $element) !== null
+                    ) {
                         continue;
                     }
 
@@ -790,6 +807,10 @@ class ContentMigrationService extends Component
             return true;
         }
 
+        if ($this->textWithoutDestination($value) !== null) {
+            return false;
+        }
+
         if (is_array($value) && isset($value['value']) && trim((string)$value['value']) === '') {
             return true;
         }
@@ -814,6 +835,52 @@ class ContentMigrationService extends Component
         }
 
         return false;
+    }
+
+    /**
+     * The text of a link that leads nowhere, such as one of Hyper's Passive type. A native link
+     * without a destination is `null`, so it cannot hold the text.
+     */
+    private function textWithoutDestination(mixed $value): ?string
+    {
+        if (!is_array($value)) {
+            return null;
+        }
+
+        foreach (['linkValue', 'value', 'url', 'linkedUrl', 'linkedId'] as $key) {
+            $destination = $value[$key] ?? null;
+            if (is_string($destination) ? trim($destination) !== '' : !empty($destination)) {
+                return null;
+            }
+        }
+
+        // Typed Link keeps its text in a JSON payload.
+        $payload = $value['payload'] ?? null;
+        $payload = is_string($payload) ? $this->decodeSerializedJson($payload) : $payload;
+        foreach ([
+            $value['text'] ?? null,
+            $value['label'] ?? null,
+            $value['linkText'] ?? null,
+            $value['customText'] ?? null,
+            is_array($payload) ? $payload['customText'] ?? null : null,
+        ] as $text) {
+            if (is_scalar($text) && trim((string)$text) !== '') {
+                return trim((string)$text);
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Nobody can edit a revision, so a text without a destination does not hold up the field there.
+     * It is reported apart from the warnings.
+     */
+    private function textLostInRevision(mixed $value, ElementInterface $element): ?string
+    {
+        $text = $this->textWithoutDestination($value);
+
+        return $text !== null && $this->rootElement($element)->getIsRevision() ? $text : null;
     }
 
     private function convertHyperValue(mixed $value, ?int $elementSiteId = null, array $linkTypes = []): array
@@ -856,7 +923,7 @@ class ContentMigrationService extends Component
         if ($type === 'sms') {
             return [
                 'status' => 'unsupported',
-                'warnings' => ['Craft native Link has no SMS link type.'],
+                'warnings' => ['Link Migrator does not convert SMS links.'],
                 'backup' => $backup,
             ];
         }
@@ -948,6 +1015,15 @@ class ContentMigrationService extends Component
 
     private function convertSourceValue(FieldAudit $fieldAudit, mixed $value, ?int $elementSiteId): array
     {
+        if ($this->textWithoutDestination($value) !== null) {
+            return [
+                'status' => 'unsupported',
+                // Without the words "native Link field", which tell the guide that a field setting solves it.
+                'warnings' => ['The link has a text but no destination, and Craft cannot store that. Give it a destination, or move the text to another field and clear the link. Then run the content migration again.'],
+                'backup' => $this->backupPayload($value),
+            ];
+        }
+
         $conversion = $fieldAudit->sourceKind === 'typed-link'
             ? $this->convertTypedLinkValue($value, $elementSiteId)
             : $this->convertHyperValue($value, $elementSiteId, (array)($fieldAudit->rawSettings['linkTypes'] ?? []));

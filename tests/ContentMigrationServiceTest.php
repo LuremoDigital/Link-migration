@@ -8,6 +8,7 @@ use craft\base\ElementInterface;
 use craft\fields\Link;
 use luremo\linkmigrator\models\FieldAudit;
 use luremo\linkmigrator\services\ContentMigrationService;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 final class LegacyTargetLinkFieldFixture extends Link
@@ -370,6 +371,98 @@ final class ContentMigrationServiceTest extends TestCase
             'linkTypeHandle' => 'entry',
             'linkValue' => [3],
         ]));
+    }
+
+    /**
+     * @return array<string, array{string, array<string, mixed>}>
+     */
+    public static function textsWithoutDestination(): array
+    {
+        return [
+            'Hyper 3 passive link' => ['hyper', ['linkTypeHandle' => 'passive', 'uid' => 'link-uid', 'linkText' => 'Hello']],
+            'Hyper 3 URL link' => ['hyper', ['linkTypeHandle' => 'url', 'newWindow' => false, 'linkText' => 'Hello']],
+            'Hyper 2 URL link' => ['hyper', ['type' => 'verbb\\hyper\\links\\Url', 'handle' => 'default-url', 'linkText' => 'Hello']],
+            'Hyper entry link' => ['hyper', ['linkTypeHandle' => 'entry', 'linkSiteId' => 1, 'linkValue' => [], 'linkText' => 'Hello']],
+            'Hyper link with a blank value' => ['hyper', ['linkTypeHandle' => 'url', 'linkValue' => ' ', 'linkText' => 'Hello']],
+            'Typed Link URL' => ['typed-link', ['type' => 'url', 'linkedUrl' => '', 'linkedId' => null, 'payload' => '{"customText":"Hello"}']],
+            'Typed Link entry' => ['typed-link', ['type' => 'entry', 'linkedUrl' => null, 'linkedId' => null, 'customText' => 'Hello']],
+        ];
+    }
+
+    #[DataProvider('textsWithoutDestination')]
+    public function testTextWithoutDestinationHoldsUpItsField(string $sourceKind, array $value): void
+    {
+        $service = new ContentMigrationService();
+        self::assertFalse((new \ReflectionMethod($service, 'isEmptyHyperValue'))->invoke($service, $value));
+
+        $conversion = (new \ReflectionMethod($service, 'convertSourceValue'))
+            ->invoke($service, new FieldAudit(['sourceKind' => $sourceKind]), $value, 1);
+
+        self::assertSame('unsupported', $conversion['status']);
+        self::assertCount(1, $conversion['warnings']);
+        self::assertStringContainsString('a text but no destination', $conversion['warnings'][0]);
+        // The guide reads this phrase as a problem that a field setting can solve.
+        self::assertStringNotContainsString('native Link field', $conversion['warnings'][0]);
+        self::assertSame($value, $conversion['backup']);
+    }
+
+    #[DataProvider('textsWithoutDestination')]
+    public function testTextWithoutDestinationOnlyPassesInRevisions(string $sourceKind, array $value): void
+    {
+        $service = new ContentMigrationService();
+        $method = new \ReflectionMethod($service, 'textLostInRevision');
+        $element = function(bool $isRevision): ElementInterface {
+            $element = $this->createStub(ElementInterface::class);
+            $element->method('getIsRevision')->willReturn($isRevision);
+            return $element;
+        };
+        $nested = $this->createStub(\craft\base\NestedElementInterface::class);
+        $nested->method('getOwner')->willReturn($element(true));
+
+        self::assertNull($method->invoke($service, $value, $element(false)));
+        self::assertSame('Hello', $method->invoke($service, $value, $element(true)));
+        self::assertSame('Hello', $method->invoke($service, $value, $nested));
+    }
+
+    public function testValuesWithoutTextOrDestinationStayEmpty(): void
+    {
+        $service = new ContentMigrationService();
+        $isEmpty = new \ReflectionMethod($service, 'isEmptyHyperValue');
+
+        foreach ([
+            null,
+            '',
+            [],
+            ['linkTypeHandle' => 'passive', 'uid' => 'link-uid'],
+            ['linkTypeHandle' => 'passive', 'linkText' => ''],
+            ['linkTypeHandle' => 'url', 'newWindow' => true, 'linkText' => ' '],
+            ['type' => 'url', 'linkedUrl' => '', 'linkedId' => null, 'payload' => '{"target":"_blank"}'],
+            ['type' => '', 'linkedUrl' => null, 'linkedId' => null, 'payload' => null],
+        ] as $value) {
+            self::assertTrue($isEmpty->invoke($service, $value), json_encode($value));
+        }
+    }
+
+    public function testTextWithADestinationIsConverted(): void
+    {
+        $conversion = (new \ReflectionMethod(ContentMigrationService::class, 'convertSourceValue'))->invoke(
+            new ContentMigrationService(),
+            new FieldAudit(['sourceKind' => 'hyper']),
+            ['type' => 'url', 'linkValue' => 'https://example.test', 'linkText' => 'Hello'],
+            1,
+        );
+
+        self::assertSame('ok', $conversion['status']);
+        self::assertSame('Hello', $conversion['payload']['label']);
+    }
+
+    public function testSmsMessageDoesNotBlameCraft(): void
+    {
+        $conversion = (new \ReflectionMethod(ContentMigrationService::class, 'convertHyperValue'))
+            ->invoke(new ContentMigrationService(), ['type' => 'sms', 'linkValue' => '+31612345678']);
+
+        self::assertSame('unsupported', $conversion['status']);
+        self::assertSame(['Link Migrator does not convert SMS links.'], $conversion['warnings']);
     }
 
     public function testValidatesUrlValuesAgainstPreparedFieldSettings(): void
