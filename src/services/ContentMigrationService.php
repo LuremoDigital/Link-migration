@@ -158,8 +158,7 @@ class ContentMigrationService extends Component
                                     }
                                 } else {
                                     if (empty($options['dryRun'])) {
-                                        $element->setFieldValue($fieldMapping->targetHandle, null);
-                                        if (!$this->saveNativeValue($element)) {
+                                        if (!$this->saveNativeLink($element, $runtimeFieldHandle, $targetField, null)) {
                                             throw new \RuntimeException('saveElement() returned false.');
                                         }
                                     }
@@ -237,8 +236,7 @@ class ContentMigrationService extends Component
                                 continue;
                             }
 
-                            $element->setFieldValue($fieldMapping->targetHandle, $conversion['payload']);
-                            if (!$this->saveNativeValue($element)) {
+                            if (!$this->saveNativeLink($element, $runtimeFieldHandle, $targetField, $conversion['payload'])) {
                                 throw new \RuntimeException('saveElement() returned false.');
                             }
 
@@ -764,6 +762,31 @@ class ContentMigrationService extends Component
         return $link instanceof Model && method_exists($link, 'getLinkType')
             ? ['type' => $link->getLinkType()->name, ...$link->getAttributes()]
             : $link;
+    }
+
+    /**
+     * Craft marks a field that is saved in a draft as changed there, and publishing the draft then puts its
+     * value over that of the entry. So a draft only keeps that mark if its source link was changed too.
+     */
+    private function saveNativeLink(ElementInterface $element, string $sourceHandle, \craft\fields\Link $targetField, ?array $payload): bool
+    {
+        // Read before the save, which adds the native field.
+        $isChanged = array_intersect([$sourceHandle, $targetField->handle], $element->getModifiedFields()) !== [];
+        $element->setFieldValue($targetField->handle, $payload);
+        if (!$this->saveNativeValue($element)) {
+            return false;
+        }
+
+        // `$element->resaving` would prevent the mark, but it also makes Craft save all other fields again.
+        if (!$isChanged && $element->getIsDerivative()) {
+            Craft::$app->getDb()->createCommand()->delete('{{%changedfields}}', [
+                'elementId' => $element->id,
+                'siteId' => $element->siteId,
+                'fieldId' => $targetField->id,
+            ])->execute();
+        }
+
+        return true;
     }
 
     /**
