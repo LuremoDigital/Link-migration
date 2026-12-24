@@ -4,11 +4,17 @@ declare(strict_types=1);
 
 namespace luremo\linkmigrator\tests;
 
+use Craft;
+use craft\fields\Link;
+use craft\fields\PlainText;
+use craft\models\FieldLayout;
+use luremo\linkmigrator\LinkMigrator;
 use luremo\linkmigrator\models\AuditResult;
 use luremo\linkmigrator\models\FieldAudit;
 use luremo\linkmigrator\models\FieldMapping;
 use luremo\linkmigrator\models\MappingDecision;
 use luremo\linkmigrator\services\FieldMigrationService;
+use luremo\linkmigrator\services\LayoutService;
 use luremo\linkmigrator\services\StateService;
 use PHPUnit\Framework\TestCase;
 
@@ -247,6 +253,59 @@ final class FieldMigrationServiceAdoptTest extends TestCase
 
         self::assertSame(['Multiple links are not supported.'], $result->skipped[0]['reason']);
         self::assertSame([], $state->savedMappings);
+    }
+
+    public function testRecordsTheNativeFieldWhenALayoutCannotBeSaved(): void
+    {
+        $state = $this->stateService();
+        $layouts = $this->createStub(LayoutService::class);
+        $layouts->method('hasField')->willThrowException(new \RuntimeException('A field layout could not be saved.'));
+        $plugin = $this->createStub(LinkMigrator::class);
+        $plugin->method('getState')->willReturn($state);
+        $plugin->method('getLayouts')->willReturn($layouts);
+        LinkMigrator::$plugin = $plugin;
+
+        $previousApp = Craft::$app;
+        Craft::$app = new class {
+            private ?Link $saved = null;
+
+            public function getFields(): self
+            {
+                return $this;
+            }
+
+            public function getFieldById(): PlainText
+            {
+                return new PlainText(['id' => 1, 'uid' => 'cta-uid', 'handle' => 'cta', 'name' => 'CTA']);
+            }
+
+            public function getFieldByHandle(string $handle): ?Link
+            {
+                return $this->saved?->handle === $handle ? $this->saved : null;
+            }
+
+            public function saveField(Link $field): bool
+            {
+                $field->id = 2;
+                $field->uid = 'native-uid';
+                $this->saved = $field;
+                return true;
+            }
+
+            public function findFieldUsages(): array
+            {
+                return [new FieldLayout()];
+            }
+        };
+
+        try {
+            $result = $this->service($state, [])->migrate($this->audit(['cta']), []);
+        } finally {
+            Craft::$app = $previousApp;
+        }
+
+        self::assertSame('A field layout could not be saved.', $result->errors[0]['reason']);
+        self::assertSame(['ctaNative'], array_column($state->savedMappings, 'targetHandle'));
     }
 
     /**
