@@ -968,7 +968,8 @@ class ContentMigrationService extends Component
     {
         foreach (['linkValue', 'value', 'url', 'linkedUrl', 'linkedId'] as $key) {
             $destination = $value[$key] ?? null;
-            if (is_string($destination) ? trim($destination) !== '' : !empty($destination)) {
+            // Hyper 2 stores a cleared link to an element as `[null]`.
+            if (is_string($destination) ? trim($destination) !== '' : array_filter((array)$destination) !== []) {
                 return true;
             }
         }
