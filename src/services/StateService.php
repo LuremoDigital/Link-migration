@@ -108,12 +108,12 @@ class StateService extends Component
                 'sourceFieldUid' => $sourceFieldUid,
                 'ownerId' => array_unique([(int)$element->id, (int)$element->getCanonicalId()]),
                 'siteId' => $element->siteId,
-                'status' => 'migrated',
             ])
+            ->andWhere(['not', ['backupJson' => null]])
             ->indexBy('ownerId')
             ->all();
         $record = $records[$element->id] ?? $records[$element->getCanonicalId()] ?? null;
-        $value = $record?->backupJson ? json_decode($record->backupJson, true) : null;
+        $value = $record ? json_decode($record->backupJson, true) : null;
 
         return is_array($value) ? $value : null;
     }
@@ -234,13 +234,18 @@ class StateService extends Component
 
     private function toFieldMapping(FieldMappingRecord $record): FieldMapping
     {
+        // The handle can be renamed, or taken by another field after the native field was deleted.
+        $targetHandle = $record->targetFieldUid
+            ? Craft::$app->getFields()->getFieldByUid($record->targetFieldUid)?->handle
+            : $record->targetHandle;
+
         return new FieldMapping([
             'sourceFieldId' => (int)$record->sourceFieldId,
             'sourceFieldUid' => (string)$record->sourceFieldUid,
             'sourceHandle' => (string)$record->sourceHandle,
             'targetFieldId' => $record->targetFieldId !== null ? (int)$record->targetFieldId : null,
             'targetFieldUid' => $record->targetFieldUid ? (string)$record->targetFieldUid : null,
-            'targetHandle' => $record->targetHandle ? (string)$record->targetHandle : null,
+            'targetHandle' => $targetHandle ?: null,
             'phase' => (string)$record->phase,
             'preparedAt' => $record->preparedAt,
             'contentMigratedAt' => $record->contentMigratedAt,
@@ -277,7 +282,10 @@ class StateService extends Component
         $record->ownerUid = $element->uid;
         $record->status = $status;
         $record->warningsJson = json_encode(array_values($warnings), JSON_UNESCAPED_SLASHES);
-        $record->backupJson = $backup ? json_encode($backup, JSON_UNESCAPED_SLASHES) : null;
+        // A later warning or error does not undo the last copy, which `copiedSourceValue()` looks for.
+        if ($backup && ($status === 'migrated' || !$record->backupJson)) {
+            $record->backupJson = json_encode($backup, JSON_UNESCAPED_SLASHES);
+        }
         $record->backupPath = $backupPath;
         $record->save(false);
     }

@@ -224,14 +224,18 @@ class GuideController extends Controller
         }
 
         if (!LinkMigrator::$plugin->getPlan()->canChangeFields()) {
-            $blocked = $this->plansAt(FieldPlan::STEP_CONTENT);
+            // An unsupported field with a native field was prepared elsewhere, so the switch will reach it too.
+            $blocked = array_values(array_filter(
+                $this->plansAt(FieldPlan::STEP_CONTENT, FieldPlan::STEP_UNSUPPORTED),
+                static fn(FieldPlan $plan) => $plan->step === FieldPlan::STEP_CONTENT || $plan->targetHandle !== null,
+            ));
             if ($blocked !== []) {
                 $this->warning(sprintf(
                     'This environment is not ready yet. Ready: %s. Not ready: %s. Do not deploy a project config that removes the fields that are not ready: their links would be lost.',
                     $this->handles($this->plansAt(FieldPlan::STEP_FINALIZE)),
                     $this->handles($blocked),
                 ));
-                return $this->stop('Fix the links above, then run');
+                return $this->stop('Solve what is listed above for these fields, then run');
             }
             if ($this->field !== null) {
                 $this->success("{$this->field} is ready in this environment. Run `" . self::COMMAND . '` without `--field` to check the other fields.');
@@ -377,7 +381,11 @@ class GuideController extends Controller
     {
         $left = $this->plansAt(FieldPlan::STEP_CONTENT, FieldPlan::STEP_UNSUPPORTED);
         $done = $this->plansAt(FieldPlan::STEP_DONE);
+        $missing = $this->plansAt(FieldPlan::STEP_MISSING);
 
+        if ($missing !== []) {
+            $this->warning(sprintf('The native field of %s is not in any field layout anymore. Put it back, or make sure that you do not need its links, before you delete the old field.', $this->handles($missing)));
+        }
         if ($left !== []) {
             $this->line(sprintf('Still on the source plugin: %s. Keep that plugin installed.', $this->handles($left)));
         }
@@ -390,10 +398,10 @@ class GuideController extends Controller
             $this->line('  - Check the pages of your site that show links.');
             $this->line('  - Commit `config/project` together with your template changes. Deploy them together to other environments.');
             $this->line(sprintf('  - When everything works everywhere, delete the old fields under Settings → Fields: %s.', $this->handles($done)));
-            if ($left === [] && $this->field === null) {
+            if ($left === [] && $missing === [] && $this->field === null) {
                 $this->line('  - After that you can uninstall the source plugin and Link Migrator.');
             }
-        } elseif ($left === []) {
+        } elseif ($left === [] && $missing === []) {
             $this->success(($this->field ?? 'This environment') . ' is finished.');
         }
 
@@ -489,6 +497,7 @@ class GuideController extends Controller
                 FieldPlan::STEP_ADOPT => 'native field was deployed, content not copied yet',
                 FieldPlan::STEP_WAIT => 'native field is missing here',
                 FieldPlan::STEP_TOO_EARLY => 'too early, content was not copied',
+                FieldPlan::STEP_MISSING => 'switched over, but its native field is not in any field layout anymore',
                 FieldPlan::STEP_CONTENT => 'content has to be copied',
                 FieldPlan::STEP_FINALIZE => 'content is copied, ready to switch over',
                 FieldPlan::STEP_DONE => 'done',

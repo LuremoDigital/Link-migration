@@ -26,6 +26,7 @@ class ContentMigrationService extends Component
 
     private const NATIVE_LINK_TYPES = ['asset', 'category', 'email', 'entry', 'phone', 'tel', 'url'];
     private const ADVANCED_FIELD_LABELS = [
+        'urlSuffix' => 'URL Suffix',
         'target' => 'Target',
         'title' => 'Title Text',
         'class' => 'Class Name',
@@ -884,10 +885,7 @@ class ContentMigrationService extends Component
         if (
             is_array($value) &&
             (isset($value['type']) || isset($value['linkTypeHandle'])) &&
-            empty($value['linkedUrl']) &&
-            empty($value['linkedId']) &&
-            !isset($value['linkValue']) &&
-            !isset($value['url'])
+            !$this->hasDestination($value)
         ) {
             return true;
         }
@@ -903,6 +901,18 @@ class ContentMigrationService extends Component
         return false;
     }
 
+    private function hasDestination(array $value): bool
+    {
+        foreach (['linkValue', 'value', 'url', 'linkedUrl', 'linkedId'] as $key) {
+            $destination = $value[$key] ?? null;
+            if (is_string($destination) ? trim($destination) !== '' : !empty($destination)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /**
      * The text of a link that leads nowhere, such as one of Hyper's Passive type. A native link
      * without a destination is `null`, so it cannot hold the text.
@@ -913,11 +923,8 @@ class ContentMigrationService extends Component
             return null;
         }
 
-        foreach (['linkValue', 'value', 'url', 'linkedUrl', 'linkedId'] as $key) {
-            $destination = $value[$key] ?? null;
-            if (is_string($destination) ? trim($destination) !== '' : !empty($destination)) {
-                return null;
-            }
+        if ($this->hasDestination($value)) {
+            return null;
         }
 
         // Typed Link keeps its text in a JSON payload.
@@ -1024,7 +1031,7 @@ class ContentMigrationService extends Component
         if (in_array($type, ['entry', 'asset', 'category'], true)) {
             $isDead = !$element;
             $linkValue = $element
-                ? $this->elementReference($nativeType, (int)$element->id, (int)$element->siteId)
+                ? $this->elementReference($nativeType, (int)$element->getCanonicalId(), (int)$element->siteId)
                 : $this->deadElementReference($nativeType, $linkValue, $linkedSiteId);
             if ($linkValue === null) {
                 return [
@@ -1167,23 +1174,35 @@ class ContentMigrationService extends Component
                 property_exists($targetField, 'advancedFields'),
             );
             $payload = [...$payload, ...$customPayload];
+            // Craft rewrites characters like the colon in `md:flex`, also in the link's own classes.
+            if (property_exists($targetField, 'advancedFields') && !$this->isKeptByCraft((string)($payload['class'] ?? ''))) {
+                unset($payload['class']);
+                $lostAttributes = array_values(array_unique([...$lostAttributes, 'class']));
+            }
             if ($lostAttributes !== []) {
                 // Without the words "native Link field", which tell the guide that a field setting solves it.
                 $conversion['lostAttributes'] = $lostAttributes;
                 $conversion['lostAttributesWarning'] = sprintf(
-                    'Craft links cannot hold these custom attributes of the Hyper link: %s. Move them to your template if you need them, remove them from the Hyper link and run the content migration again.',
+                    'Craft links cannot hold these attributes of the Hyper link: %s. Move them to your template if you need them, remove them from the Hyper link and run the content migration again.',
                     implode(', ', $lostAttributes),
                 );
                 $conversion['warnings'][] = $conversion['lostAttributesWarning'];
             }
 
-            $checkedAttributes = array_intersect_key(self::ADVANCED_FIELD_LABELS, ['title' => true, 'ariaLabel' => true, ...$customPayload]);
-            foreach ($checkedAttributes as $attribute => $label) {
+            if (!empty($payload['label']) && property_exists($targetField, 'showLabelField') && !$targetField->showLabelField) {
+                unset($payload['label']);
+                $conversion['warnings'][] = 'Prepared native Link field cannot store the Hyper text. Turn on “Show the Label field” in the settings of the native field and run the content migration again.';
+            }
+
+            foreach (self::ADVANCED_FIELD_LABELS as $attribute => $label) {
                 if (empty($payload[$attribute])) {
                     continue;
                 }
 
                 if (!property_exists($targetField, 'advancedFields')) {
+                    if ($attribute === 'target' && property_exists($targetField, 'showTargetField') && $targetField->showTargetField) {
+                        continue;
+                    }
                     // This Craft version has no place for the attribute, so a warning could never be resolved.
                     unset($payload[$attribute]);
                 } elseif (!in_array($attribute, $targetField->advancedFields, true)) {
@@ -1301,7 +1320,7 @@ class ContentMigrationService extends Component
             // Craft drops empty values and rewrites characters like the colon in `md:flex`.
             $isKept = array_filter($native) === $native && match ((string)$key) {
                 'id' => Html::id($value) === $value,
-                'class', 'rel' => array_filter(explode(' ', reset($native)), static fn($token) => Html::id($token) !== $token) === [],
+                'class', 'rel' => $this->isKeptByCraft(reset($native)),
                 default => true,
             };
 
@@ -1313,6 +1332,11 @@ class ContentMigrationService extends Component
         }
 
         return [$payload, $lost];
+    }
+
+    private function isKeptByCraft(string $tokens): bool
+    {
+        return array_filter(explode(' ', $this->normalizeSpaces($tokens)), static fn($token) => $token !== '' && Html::id($token) !== $token) === [];
     }
 
     private function normalizeSpaces(string $value): string
@@ -1359,7 +1383,7 @@ class ContentMigrationService extends Component
         if (in_array($nativeType, ['asset', 'category', 'entry'], true)) {
             $isDead = !$element;
             $linkValue = $element
-                ? $this->elementReference($nativeType, (int)$element->id, (int)$element->siteId)
+                ? $this->elementReference($nativeType, (int)$element->getCanonicalId(), (int)$element->siteId)
                 : $this->deadElementReference($nativeType, $linkedId, $linkedSiteId);
             if ($linkValue === null) {
                 return [

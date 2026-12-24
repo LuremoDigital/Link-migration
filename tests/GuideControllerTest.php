@@ -89,7 +89,7 @@ final class GuideControllerTest extends TestCase
 
         $plans = [];
         foreach ($steps as $handle => $step) {
-            $plans[] = new FieldPlan(['field' => new FieldAudit(['handle' => $handle]), 'step' => $step]);
+            $plans[] = new FieldPlan(['field' => new FieldAudit(['handle' => $handle]), 'step' => $step, 'targetHandle' => $handle . 'Native']);
         }
         $output = $this->capture('otherEnvironments', null, ['plans' => $plans, 'field' => $field]);
 
@@ -103,6 +103,11 @@ final class GuideControllerTest extends TestCase
             'every field' => [['cta' => FieldPlan::STEP_FINALIZE], null, 'This environment is ready.'],
             'one field has a problem' => [
                 ['cta' => FieldPlan::STEP_FINALIZE, 'more' => FieldPlan::STEP_CONTENT],
+                null,
+                'not ready yet. Ready: cta. Not ready: more.',
+            ],
+            'one field is unsupported here' => [
+                ['cta' => FieldPlan::STEP_FINALIZE, 'more' => FieldPlan::STEP_UNSUPPORTED],
                 null,
                 'not ready yet. Ready: cta. Not ready: more.',
             ],

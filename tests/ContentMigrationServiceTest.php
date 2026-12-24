@@ -124,6 +124,31 @@ final class ContentMigrationServiceTest extends TestCase
         self::assertStringContainsString('ARIA Label', $conversion['warnings'][0]);
     }
 
+    public function testWarnsWhenPreparedFieldDropsOrdinaryHyperSettings(): void
+    {
+        $service = new ContentMigrationService();
+        $conversion = (new \ReflectionMethod($service, 'convertHyperValue'))->invoke($service, [
+            'type' => 'url',
+            'linkValue' => 'https://example.test',
+            'linkText' => 'Go',
+            'newWindow' => true,
+            'urlSuffix' => '?a=1',
+            'classes' => 'md:flex',
+        ], 1);
+        $validate = new \ReflectionMethod($service, 'validateTargetPayload');
+
+        $result = $validate->invoke($service, $conversion, $this->nativeField(['showLabelField' => false, 'advancedFields' => []]), 'hyper');
+        $warnings = implode("\n", $result['warnings']);
+        foreach (['Hyper text', 'Hyper Target', 'Hyper URL Suffix', 'class'] as $lost) {
+            self::assertStringContainsString($lost, $warnings);
+        }
+        self::assertSame(['type' => 'url', 'value' => 'https://example.test'], $result['payload']);
+
+        $result = $validate->invoke($service, ['payload' => array_diff_key($conversion['payload'], ['class' => true])] + $conversion, $this->nativeField(), 'hyper');
+        self::assertSame([], $result['warnings']);
+        self::assertSame('Go', $result['payload']['label']);
+    }
+
     public function testReportsHyperCustomAttributesWithoutANativePlace(): void
     {
         $conversion = $this->convertHyperUrlWithCustomAttributes([
@@ -349,7 +374,9 @@ final class ContentMigrationServiceTest extends TestCase
     public function testElementLinksKeepTheirSite(): void
     {
         $linked = $this->createStub(\craft\elements\Entry::class);
-        $linked->id = 15;
+        // A link to a draft, which a native link cannot follow to the published element.
+        $linked->id = 99;
+        $linked->method('getCanonicalId')->willReturn(15);
         $linked->siteId = 2;
 
         foreach ([
@@ -532,6 +559,8 @@ final class ContentMigrationServiceTest extends TestCase
             [],
             ['linkTypeHandle' => 'passive', 'uid' => 'link-uid'],
             ['linkTypeHandle' => 'passive', 'linkText' => ''],
+            ['linkTypeHandle' => 'entry', 'linkValue' => []],
+            ['linkTypeHandle' => 'url', 'linkValue' => ' '],
             ['linkTypeHandle' => 'url', 'newWindow' => true, 'linkText' => ' '],
             ['type' => 'url', 'linkedUrl' => '', 'linkedId' => null, 'payload' => '{"target":"_blank"}'],
             ['type' => '', 'linkedUrl' => null, 'linkedId' => null, 'payload' => null],
