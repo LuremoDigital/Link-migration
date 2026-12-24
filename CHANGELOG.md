@@ -42,6 +42,7 @@
 - A native field is now recognized by its UID. Before, another field that got the handle of a deleted native field could be filled with links.
 - A Hyper link with an empty destination and no text is now treated as empty, instead of giving a warning. This includes the `[null]` that Hyper 2 stores when an editor clears an entry, asset or category link.
 - A field no longer counts as ready when a later `content` run fails.
+- A field that is also used inside the links of a Hyper field, or inside the blocks of a Vizy field, is now reported by the audit as unsupported. Before, `content` did not find the links stored there, called the field ready, and `finalize` removed it.
 - `finalize` now checks every field layout before it saves the first one, so an invalid layout no longer leaves a field switched over in only some of its layouts.
 - A dry run of `content` now counts links that can only be copied in part as warnings, also when they were copied before. Like a real run, it then returns a non-zero exit code.
 - On multi-site installs, the first `migrate/content` no longer reports “Native Link target does not match the current Hyper value” for revisions that Craft creates during the run.
