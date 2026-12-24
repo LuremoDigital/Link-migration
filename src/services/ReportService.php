@@ -119,6 +119,7 @@ class ReportService extends Component
                 'errors' => $result->errorCount,
                 'backups' => $result->backupCount,
                 'deadLinks' => $result->deadLinkCount,
+                'revisionLosses' => $result->revisionLossCount,
             ],
             'detailLimit' => $result->detailLimit(),
             'truncatedDetails' => [
@@ -128,6 +129,7 @@ class ReportService extends Component
                 'errors' => max(0, $result->errorCount - count($result->errors)),
                 'backups' => max(0, $result->backupCount - count($result->backups)),
                 'deadLinks' => max(0, $result->deadLinkCount - count($result->deadLinks)),
+                'revisionLosses' => max(0, $result->revisionLossCount - count($result->revisionLosses)),
             ],
             'migrated' => $result->migrated,
             'skipped' => $result->skipped,
@@ -135,6 +137,7 @@ class ReportService extends Component
             'errors' => $result->errors,
             'backups' => $result->backups,
             'deadLinks' => $result->deadLinks,
+            'revisionLosses' => $result->revisionLosses,
         ];
 
         $this->persist($report, $payload);

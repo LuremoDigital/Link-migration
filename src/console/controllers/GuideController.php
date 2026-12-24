@@ -4,7 +4,6 @@ namespace luremo\linkmigrator\console\controllers;
 
 use Craft;
 use craft\base\ElementInterface;
-use craft\base\NestedElementInterface;
 use craft\console\Controller;
 use craft\helpers\Console;
 use luremo\linkmigrator\LinkMigrator;
@@ -177,6 +176,7 @@ class GuideController extends Controller
             ? sprintf('%s to copy, counting every site, draft and revision. The source values are not changed.', $this->count($preview->migratedCount, 'link'))
             : 'There is nothing left to copy, but the content has not been checked yet.');
         $this->showDeadLinks($preview);
+        $this->showRevisionLosses($preview);
         $this->showProblems($preview);
 
         if (!$this->confirmWrite('Copy and check the content now?')) {
@@ -195,7 +195,8 @@ class GuideController extends Controller
             $summary .= sprintf(' %d of them are in revisions that Craft made while saving.', $result->migratedCount - $preview->migratedCount);
         }
         if ($blocked === []) {
-            $this->success(trim("$summary Every link was read back and matches its source."));
+            $exception = $result->revisionLossCount > 0 ? ', apart from the attributes in old revisions' : '';
+            $this->success(trim("$summary Every link was read back and matches its source$exception."));
             return null;
         }
 
@@ -564,6 +565,19 @@ class GuideController extends Controller
         }
     }
 
+    private function showRevisionLosses(ContentMigrationResult $result): void
+    {
+        if ($result->revisionLossCount === 0) {
+            return;
+        }
+
+        $this->line(sprintf(
+            "\n%s in old revisions will lose custom attributes that a Craft link cannot hold: %s. This does not hold up the migration, but the attributes are missing if someone restores such a revision.",
+            $this->count($result->revisionLossCount, 'link'),
+            implode(', ', array_unique(array_merge(...array_column($result->revisionLosses, 'attributes')))),
+        ));
+    }
+
     private function describe(ElementInterface $element): string
     {
         $root = $this->rootElement($element);
@@ -584,11 +598,7 @@ class GuideController extends Controller
 
     private function rootElement(ElementInterface $element): ElementInterface
     {
-        while ($element instanceof NestedElementInterface && ($owner = $element->getOwner()) !== null) {
-            $element = $owner;
-        }
-
-        return $element;
+        return LinkMigrator::$plugin->getContentMigration()->rootElement($element);
     }
 
     /**

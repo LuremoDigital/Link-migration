@@ -266,6 +266,36 @@ final class ContentMigrationServiceTest extends TestCase
         }
     }
 
+    public function testLostAttributesOnlyPassInRevisions(): void
+    {
+        $service = new ContentMigrationService();
+        $allow = new \ReflectionMethod($service, 'allowAttributeLossInRevision');
+        $conversion = [
+            'warnings' => ['Craft links cannot hold data-track.', 'Another problem.'],
+            'lostAttributes' => ['data-track'],
+            'lostAttributesWarning' => 'Craft links cannot hold data-track.',
+        ];
+        $element = function(bool $isRevision): ElementInterface {
+            $element = $this->createStub(ElementInterface::class);
+            $element->method('getIsRevision')->willReturn($isRevision);
+            return $element;
+        };
+        $nestedIn = function(ElementInterface $owner): ElementInterface {
+            $nested = $this->createStub(\craft\base\NestedElementInterface::class);
+            $nested->method('getOwner')->willReturn($owner);
+            return $nested;
+        };
+
+        foreach ([$element(false), $nestedIn($element(false))] as $current) {
+            self::assertSame($conversion, $allow->invoke($service, $conversion, $current));
+        }
+        foreach ([$element(true), $nestedIn($element(true))] as $revision) {
+            $allowed = $allow->invoke($service, $conversion, $revision);
+            self::assertSame(['Another problem.'], $allowed['warnings']);
+            self::assertSame(['data-track'], $allowed['lostInRevision']);
+        }
+    }
+
     public function testDeadLinksAreCopiedWithTheirText(): void
     {
         $convert = static fn(string $method, array $value, bool $isDerivative = false) => (new \ReflectionMethod(ContentMigrationService::class, $method))
