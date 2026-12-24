@@ -356,6 +356,10 @@ class AuditService extends Component
                     );
                 }
             }
+            if ($this->isUsedInsideAnotherField($audit->containers)) {
+                $audit->mapping->status = MappingDecision::STATUS_UNSUPPORTED;
+                $audit->mapping->unsupportedReasons[] = 'The field is used inside the links of a Hyper field or the blocks of a Vizy field. Link Migrator cannot read or copy the links stored there.';
+            }
             $audit->warnings = $audit->mapping->warnings;
 
             $fieldsByHandle[$audit->handle] = $audit;
@@ -394,6 +398,23 @@ class AuditService extends Component
                 static fn($element) => $element->getFieldUid() === $fieldUid,
             ),
         )), $layouts);
+    }
+
+    /**
+     * Hyper links and Vizy blocks have a field layout and are elements, but their content is in the value
+     * of the field that holds them. An element query finds none, so the field would count as verified.
+     */
+    private function isUsedInsideAnotherField(array $layouts): bool
+    {
+        foreach ($layouts as $layout) {
+            foreach (['verbb\\hyper\\base\\Link', 'verbb\\vizy\\elements\\Block'] as $class) {
+                if (is_a((string)$layout->type, $class, true)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     private function sourceKind(object $field, string $storedType): ?string

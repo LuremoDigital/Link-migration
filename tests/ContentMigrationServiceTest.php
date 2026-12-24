@@ -139,6 +139,26 @@ final class ContentMigrationServiceTest extends TestCase
         }
     }
 
+    public function testHyper3LinkWithoutAChoiceFollowsTheNewWindowDefaultOfItsField(): void
+    {
+        $method = new \ReflectionMethod(ContentMigrationService::class, 'convertSourceValue');
+        $link = ['linkTypeHandle' => 'url', 'linkValue' => 'https://example.test'];
+        $hyper3 = ['linkTypeConfig' => 'custom', 'newWindow' => true, 'defaultNewWindow' => true];
+
+        foreach ([
+            'default on' => ['_blank', $hyper3, $link],
+            'default off' => [null, ['defaultNewWindow' => false] + $hyper3, $link],
+            'field without the setting' => [null, ['newWindow' => false] + $hyper3, $link],
+            'turned off in the link' => [null, $hyper3, $link + ['newWindow' => false]],
+            'Hyper 2 ignores the default' => [null, array_diff_key($hyper3, ['linkTypeConfig' => true]), ['type' => 'url'] + $link],
+        ] as $name => [$target, $settings, $value]) {
+            $audit = new FieldAudit(['sourceKind' => 'hyper', 'rawSettings' => $settings]);
+            $conversion = $method->invoke(new ContentMigrationService(), $audit, $value, 1);
+
+            self::assertSame($target, $conversion['payload']['target'] ?? null, $name);
+        }
+    }
+
     public function testKeepsHyperTitleAndAriaLabel(): void
     {
         $conversion = $this->convertHyperUrlWithAttributes(new Link([
@@ -551,6 +571,7 @@ final class ContentMigrationServiceTest extends TestCase
             'Hyper 3 URL link' => ['hyper', ['linkTypeHandle' => 'url', 'newWindow' => false, 'linkText' => 'Hello']],
             'Hyper 2 URL link' => ['hyper', ['type' => 'verbb\\hyper\\links\\Url', 'handle' => 'default-url', 'linkText' => 'Hello']],
             'Hyper entry link' => ['hyper', ['linkTypeHandle' => 'entry', 'linkSiteId' => 1, 'linkValue' => [], 'linkText' => 'Hello']],
+            'Hyper 2 cleared entry link' => ['hyper', ['type' => 'verbb\\hyper\\links\\Entry', 'linkValue' => [null], 'linkText' => 'Hello']],
             'Hyper link with a blank value' => ['hyper', ['linkTypeHandle' => 'url', 'linkValue' => ' ', 'linkText' => 'Hello']],
             'Typed Link URL' => ['typed-link', ['type' => 'url', 'linkedUrl' => '', 'linkedId' => null, 'payload' => '{"customText":"Hello"}']],
             'Typed Link entry' => ['typed-link', ['type' => 'entry', 'linkedUrl' => null, 'linkedId' => null, 'customText' => 'Hello']],
@@ -685,6 +706,7 @@ final class ContentMigrationServiceTest extends TestCase
             ['linkTypeHandle' => 'passive', 'uid' => 'link-uid'],
             ['linkTypeHandle' => 'passive', 'linkText' => ''],
             ['linkTypeHandle' => 'entry', 'linkValue' => []],
+            ['type' => 'verbb\\hyper\\links\\Entry', 'linkValue' => [null], 'newWindow' => false, 'linkSiteId' => null],
             ['linkTypeHandle' => 'url', 'linkValue' => ' '],
             ['linkTypeHandle' => 'url', 'newWindow' => true, 'linkText' => ' '],
             ['type' => 'url', 'linkedUrl' => '', 'linkedId' => null, 'payload' => '{"target":"_blank"}'],
