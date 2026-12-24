@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.0.0 - 2026-12-24
 
 ### Added
 
@@ -9,12 +9,14 @@
 
 ### Changed
 
+- Link Migrator now needs Craft 5.5 or later. On Craft 5.3 and 5.4 no link was ever copied: `content` left the native fields empty, and `finalize` refused them.
 - `finalize` now fails where `allowAdminChanges` is disabled. Before, it changed the field layouts in that database only.
 - A native field now takes over the width, tip, warning and conditions of its source field in the layout, besides the label, instructions and required setting.
 - Until `finalize`, the label of the native field ends in “(new, not in use yet)”, so editors can tell the two fields apart.
 - A field that is used more than once in the same layout is now reported by the audit as unsupported, instead of failing on every entry with “Prepared target field is missing from the element field layout”.
 - On Craft 5.6 and later, `content` no longer makes Craft store a new revision of each entry it saves, unless the entry has none yet. Craft leaves native links to deleted elements out of new revisions, which could keep a field from being finalized.
 - `content` no longer rewrites a value that already matches its source, such as one in a revision that Craft made during an earlier run.
+- Expanded mismatch scanning across Typed Link Field’s documented method and Twig getter-property API. Source-only matches are scoped to audited fields and simple aliases, portable no-argument native calls are ignored, and guidance retains text fallback, attribute override, and lossy cross-site semantics.
 
 ### Fixed
 
@@ -56,14 +58,13 @@
 - A dry run of `content` now counts links that can only be copied in part as warnings, also when they were copied before. Like a real run, it then returns a non-zero exit code.
 - On multi-site installs, the first `migrate/content` no longer reports “Native Link target does not match the current Hyper value” for revisions that Craft creates during the run.
 
-## 2.0.0 - 2026-08-17
+## 1.5.0 - 2026-08-17
 
 ### Changed
 
 - Removed the Control Panel wizard. Link Migrator now exposes its staged migration workflow through CLI commands only.
 - Added staged migration support for Typed Link Field (`lenz\\linkfield` and legacy `typedlinkfield`) sources. Audit detects fields without loading their PHP class; content migration requires the source plugin to remain installed and enabled. URL, email, phone, asset, category, entry, and valid custom URL values migrate to native Link fields, with source restrictions and supported editor attributes retained. Unsupported or unsafe values are reported and preserved by optional backups.
 - Hardened Typed Link and Hyper migration integrity: prepared native settings now normalize and validate every scalar value, unknown enabled types and explicit-empty element sources refuse preparation, stale disabled custom settings cannot broaden URL inputs, lossy attributes warn and block readiness, default text and automatic noreferrer settings are retained where supported, warning backups remain discoverable, query suffixes normalize without discarding the link, and expanded source-API scanning gates finalization.
-- Expanded mismatch scanning across Typed Link Field’s documented method and Twig getter-property API. Source-only matches are scoped to audited fields and simple aliases, portable no-argument native calls are ignored, and guidance retains text fallback, attribute override, and lossy cross-site semantics.
 
 ## 1.1.0 - 2026-08-17
 

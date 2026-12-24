@@ -20,7 +20,7 @@ The record, in one environment, of which native field belongs to which source fi
 
 **Guide**:
 The command that leads a person through all steps of a migration.
-_Avoid_: Wizard (that was the Control Panel screen removed in 2.0.0)
+_Avoid_: Wizard (that was the Control Panel screen removed in 1.5.0)
 
 **Separate commands**:
 The commands that each perform one step without questions, for scripts and CI.

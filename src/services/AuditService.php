@@ -377,7 +377,7 @@ class AuditService extends Component
         $result->notes = [
             'Source plugins must remain installed and enabled during content migration so existing field values can still be hydrated.',
             'Content migration should be rerun in each environment because content is environment-specific.',
-            'Craft Link field exists only in Craft 5.3.0+; advanced fields like URL suffix/class/id/rel require newer 5.x versions.',
+            'Link settings such as the URL suffix, title, ARIA label, class, ID and rel need Craft 5.6 or later.',
         ];
 
         return $result;

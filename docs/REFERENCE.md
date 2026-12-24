@@ -129,7 +129,7 @@ Do not deploy the switch before the content is copied and checked everywhere. Ap
 | Hyper embed, product, custom or plugin type | URL, if it has one | Reported as a warning, which holds up the field. |
 | Anything else, such as user, site or SMS | None | Not copied. Reported as a warning, which holds up the field. |
 
-The text, new-tab setting, URL suffix, title, ARIA label, class, ID and `rel` move along. The label and the new-tab setting need Craft 5.5 or later. The URL suffix, title, ARIA label, class, ID and `rel` need Craft 5.6 or later.
+The text, new-tab setting, URL suffix, title, ARIA label, class, ID and `rel` move along. The URL suffix, title, ARIA label, class, ID and `rel` need Craft 5.6 or later.
 
 If the native field cannot store the text or another setting of a link, for example because **Show the Label field** or **Target** is off, you get a warning that names the setting. Turn it on in the native field and run `content` again.
 
