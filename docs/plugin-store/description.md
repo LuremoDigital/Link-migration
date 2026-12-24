@@ -62,7 +62,7 @@ There are separate commands for scripts and CI, with dry runs and JSON reports.
 - PHP 8.2 or later.
 - Hyper or Typed Link Field, installed and enabled until every field is switched over.
 
-The whole migration was tested with Hyper 2.3.19 and 3.4.0. Typed Link Field has only been covered by unit tests, so try it on a copy of your site first.
+The whole migration was tested with Hyper 2.3.19 and 3.4.0, and with Typed Link Field 3.0.0-beta. Try it on a copy of your site first.
 
 ## Free and open source
 
