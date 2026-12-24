@@ -13,6 +13,7 @@
 - A native field now takes over the width, tip, warning and conditions of its source field in the layout, besides the label, instructions and required setting.
 - Until `finalize`, the label of the native field ends in “(new, not in use yet)”, so editors can tell the two fields apart.
 - A field that is used more than once in the same layout is now reported by the audit as unsupported, instead of failing on every entry with “Prepared target field is missing from the element field layout”.
+- `content` no longer makes Craft store a new revision of each entry it saves, unless the entry has none yet. Craft leaves native links to deleted elements out of new revisions, which could keep a field from being finalized.
 - `content` no longer rewrites a value that already matches its source, such as one in a revision that Craft made during an earlier run.
 
 ### Fixed
