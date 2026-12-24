@@ -99,6 +99,15 @@ class MappingStrategyService extends Component
         } else {
             $decision->showLabelField = true;
             $decision->advancedFields = ['label', 'target', 'urlSuffix', 'title', 'class', 'id', 'rel', 'ariaLabel'];
+            if (!($capabilities['advancedFields'] ?? true)) {
+                $decision->showTargetField = $capabilities['targetField'] ?? false;
+                $lost = ['title', 'ARIA label', 'classes', 'URL suffix', ...($decision->showTargetField ? [] : ['new tab setting'])];
+                $decision->warnings[] = sprintf(
+                    'This Craft version cannot store these settings of Hyper links, so they are not copied: %s. Update to Craft 5.6 or later first if you use them.',
+                    implode(', ', $lost),
+                );
+                array_push($decision->lossyAttributes, 'title', 'ariaLabel', 'class', 'urlSuffix', ...($decision->showTargetField ? [] : ['target']));
+            }
         }
 
         if ($decision->unsupportedReasons !== []) {

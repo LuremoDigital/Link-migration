@@ -33,6 +33,23 @@ final class MappingStrategyServiceTest extends TestCase
         self::assertContains('ariaLabel', $decision->advancedFields);
     }
 
+    public function testHyperFieldsOnOlderCraftVersionsNameWhatGetsLost(): void
+    {
+        // Craft 5.5 has its own setting for the new tab, and no other attributes yet.
+        $decision = $this->service()->decide([], ['url'], false, [], capabilities: ['advancedFields' => false, 'targetField' => true]);
+        self::assertTrue($decision->showTargetField);
+        self::assertStringContainsString('title', $decision->warnings[0]);
+        self::assertStringNotContainsString('new tab', $decision->warnings[0]);
+
+        $decision = $this->service()->decide([], ['url'], false, [], capabilities: ['advancedFields' => false, 'targetField' => false]);
+        self::assertFalse($decision->showTargetField);
+        self::assertStringContainsString('new tab', $decision->warnings[0]);
+
+        $decision = $this->service()->decide([], ['url'], false, [], capabilities: ['advancedFields' => true, 'targetField' => false]);
+        self::assertFalse($decision->showTargetField);
+        self::assertSame([], $decision->warnings);
+    }
+
     public function testMultipleHyperLinksAreUnsupported(): void
     {
         $decision = $this->service()->decide([], ['url'], true, []);

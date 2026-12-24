@@ -1280,8 +1280,11 @@ class ContentMigrationService extends Component
                 }
 
                 if (!property_exists($targetField, 'advancedFields')) {
-                    if ($attribute === 'target' && property_exists($targetField, 'showTargetField') && $targetField->showTargetField) {
-                        continue;
+                    if ($attribute === 'target' && property_exists($targetField, 'showTargetField')) {
+                        if ($targetField->showTargetField) {
+                            continue;
+                        }
+                        $conversion['warnings'][] = 'Prepared native Link field cannot store the Hyper Target. Turn on “Show the “Open in a new tab” field” in the settings of the native field and run the content migration again.';
                     }
                     // This Craft version has no place for the attribute, so a warning could never be resolved.
                     unset($payload[$attribute]);
