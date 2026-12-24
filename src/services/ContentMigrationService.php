@@ -11,8 +11,12 @@ use craft\elements\Asset;
 use craft\elements\Category;
 use craft\elements\Entry;
 use craft\elements\db\ElementQuery;
+use craft\events\ElementEvent;
+use craft\events\RevisionEvent;
 use craft\fields\data\LinkData;
 use craft\helpers\Html;
+use craft\services\Elements;
+use craft\services\Revisions;
 use luremo\linkmigrator\LinkMigrator;
 use luremo\linkmigrator\models\AuditResult;
 use luremo\linkmigrator\models\ContentMigrationResult;
@@ -96,7 +100,7 @@ class ContentMigrationService extends Component
             $fieldHadWarnings = false;
             $queries = $this->buildElementQueries($fieldAudit->containers);
             if (empty($options['dryRun'])) {
-                // Saving an entry in one site makes Craft store a revision of all its sites,
+                // The first save of an entry without revisions makes Craft store one of all its sites,
                 // including the ones this run has not reached yet. Migrate those last.
                 $lastElementId = (int)(new Query())->from(['{{%elements}}'])->max('[[id]]');
                 array_push($queries, ...$this->buildElementQueries($fieldAudit->containers, $lastElementId));
@@ -155,7 +159,7 @@ class ContentMigrationService extends Component
                                 } else {
                                     if (empty($options['dryRun'])) {
                                         $element->setFieldValue($fieldMapping->targetHandle, null);
-                                        if (!$this->saveKeepingTypedLinks($element)) {
+                                        if (!$this->saveNativeValue($element)) {
                                             throw new \RuntimeException('saveElement() returned false.');
                                         }
                                     }
@@ -234,7 +238,7 @@ class ContentMigrationService extends Component
                             }
 
                             $element->setFieldValue($fieldMapping->targetHandle, $conversion['payload']);
-                            if (!$this->saveKeepingTypedLinks($element)) {
+                            if (!$this->saveNativeValue($element)) {
                                 throw new \RuntimeException('saveElement() returned false.');
                             }
 
@@ -732,30 +736,44 @@ class ContentMigrationService extends Component
     }
 
     /**
-     * Typed Link clears a link to a deleted element whenever its owner is saved, unless the field is
-     * required. The source values have to stay as they are, so act as if it is.
+     * Saves only the native value: no new revisions, and no changes to the source values.
      */
-    private function saveKeepingTypedLinks(ElementInterface $element): bool
+    private function saveNativeValue(ElementInterface $element): bool
     {
-        $changedFields = [];
-        foreach ($element->getFieldLayout()?->getCustomFields() ?? [] as $field) {
-            if (!is_a($field, self::TYPED_LINK_FIELD)) {
-                continue;
-            }
+        // Craft leaves native links to deleted elements out of new revisions. It only skips a revision
+        // if the element already has one.
+        $skipRevision = static function(RevisionEvent $event): void {
+            $event->handled = true;
+        };
 
-            $link = $element->getFieldValue($field->handle);
-            // Leave empty links alone, because a required field stores them differently.
-            if (array_filter($link->getAttributes()) !== [] && !$link->getField()->required) {
-                $changedFields[] = $link->getField();
-                $link->getField()->required = true;
-            }
-        }
+        // Typed Link clears a link to a deleted element whenever its owner is saved, unless the field
+        // is required. So act as if it is, also for nested elements that are saved along.
+        $fields = [];
+        $keepTypedLinks = static function(ElementEvent $event) use (&$fields): void {
+            foreach ($event->element->getFieldLayout()?->getCustomFields() ?? [] as $layoutField) {
+                if (!is_a($layoutField, self::TYPED_LINK_FIELD)) {
+                    continue;
+                }
 
+                $link = $event->element->getFieldValue($layoutField->handle);
+                $field = $link->getField();
+                $fields[spl_object_id($field)] ??= [$field, $field->required];
+                // Leave empty links alone, because a required field stores them differently.
+                $field->required = $fields[spl_object_id($field)][1] || array_filter($link->getAttributes()) !== [];
+            }
+        };
+
+        $elements = Craft::$app->getElements();
+        $revisions = Craft::$app->getRevisions();
+        $elements->on(Elements::EVENT_BEFORE_SAVE_ELEMENT, $keepTypedLinks);
+        $revisions->on(Revisions::EVENT_BEFORE_CREATE_REVISION, $skipRevision);
         try {
-            return Craft::$app->getElements()->saveElement($element, false, false, false);
+            return $elements->saveElement($element, false, false, false);
         } finally {
-            foreach ($changedFields as $field) {
-                $field->required = false;
+            $elements->off(Elements::EVENT_BEFORE_SAVE_ELEMENT, $keepTypedLinks);
+            $revisions->off(Revisions::EVENT_BEFORE_CREATE_REVISION, $skipRevision);
+            foreach ($fields as [$field, $required]) {
+                $field->required = $required;
             }
         }
     }

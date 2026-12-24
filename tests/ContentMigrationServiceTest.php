@@ -6,7 +6,11 @@ namespace luremo\linkmigrator\tests;
 
 use Craft;
 use craft\base\ElementInterface;
+use craft\events\ElementEvent;
+use craft\events\RevisionEvent;
 use craft\fields\Link;
+use craft\services\Elements;
+use craft\services\Revisions;
 use luremo\linkmigrator\models\FieldAudit;
 use luremo\linkmigrator\services\ContentMigrationService;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -597,7 +601,7 @@ final class ContentMigrationServiceTest extends TestCase
         );
     }
 
-    public function testSavingKeepsTypedLinksToDeletedElements(): void
+    public function testSavingKeepsTypedLinksAndMakesNoRevision(): void
     {
         class_exists('lenz\\linkfield\\fields\\LinkField') || class_alias(TypedLinkFieldFixture::class, 'lenz\\linkfield\\fields\\LinkField');
         $filled = new TypedLinkFieldFixture('filled');
@@ -613,12 +617,15 @@ final class ContentMigrationServiceTest extends TestCase
 
         $duringSave = null;
         $previousApp = \Craft::$app;
-        \Craft::$app = new class(function() use (&$duringSave, $filled, $empty) {
-            $duringSave = [$filled->required, $empty->required];
+        \Craft::$app = new class(function(object $services) use (&$duringSave, $element, $filled, $empty) {
+            $services->trigger(Elements::EVENT_BEFORE_SAVE_ELEMENT, new ElementEvent(['element' => $element]));
+            $services->trigger(Revisions::EVENT_BEFORE_CREATE_REVISION, $revision = new RevisionEvent());
+            $duringSave = [$filled->required, $empty->required, $revision->handled];
             throw new \RuntimeException('Save failed.');
-        }) {
+        }) extends \yii\base\Component {
             public function __construct(private readonly \Closure $save)
             {
+                parent::__construct();
             }
 
             public function getElements(): self
@@ -626,22 +633,29 @@ final class ContentMigrationServiceTest extends TestCase
                 return $this;
             }
 
+            public function getRevisions(): self
+            {
+                return $this;
+            }
+
             public function saveElement(): bool
             {
-                return ($this->save)();
+                return ($this->save)($this);
             }
         };
 
         try {
-            (new \ReflectionMethod(ContentMigrationService::class, 'saveKeepingTypedLinks'))->invoke(new ContentMigrationService(), $element);
+            (new \ReflectionMethod(ContentMigrationService::class, 'saveNativeValue'))->invoke(new ContentMigrationService(), $element);
             self::fail('The error of the save should pass through.');
         } catch (\RuntimeException $e) {
             self::assertSame('Save failed.', $e->getMessage());
+            self::assertFalse(\Craft::$app->hasEventHandlers(Elements::EVENT_BEFORE_SAVE_ELEMENT));
+            self::assertFalse(\Craft::$app->hasEventHandlers(Revisions::EVENT_BEFORE_CREATE_REVISION));
         } finally {
             \Craft::$app = $previousApp;
         }
 
-        self::assertSame([true, false], $duringSave);
+        self::assertSame([true, false, true], $duringSave);
         self::assertFalse($filled->required);
     }
 

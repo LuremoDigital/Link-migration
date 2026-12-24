@@ -34,7 +34,7 @@ Link Migrator is free.
 - You need Craft 5.3 or later and PHP 8.2 or later. Craft 5.6 or later is better: older versions have no place for things like a link's title, class or `rel`.
 - Keep Hyper or Typed Link Field installed and enabled until every field is switched over in every environment.
 - Back up your database and commit `config/project`. The guide also offers a database backup before it changes anything.
-- Try it on a copy of your site first. The whole migration was tested with Hyper 2.3.19 and 3.4.0. Typed Link Field has only been covered by unit tests, not by a complete migration.
+- Try it on a copy of your site first. The whole migration was tested with Hyper 2.3.19 and 3.4.0, and with Typed Link Field 3.0.0-beta.
 
 ## Install
 
