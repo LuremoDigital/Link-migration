@@ -21,7 +21,6 @@ class ContentMigrationService extends Component
     private const NATIVE_LINK_TYPES = ['asset', 'category', 'email', 'entry', 'phone', 'tel', 'url'];
     private array $fieldContextCache = [];
     private array $rawContentCache = [];
-    private array $migratedStateCache = [];
 
     public function migrate(AuditResult $audit, array $options): ContentMigrationResult
     {
@@ -87,7 +86,7 @@ class ContentMigrationService extends Component
             }
             foreach ($queries as $query) {
                 foreach ($query->batch($batchSize) as $batch) {
-                    $this->primeBatchCaches($fieldAudit, $batch);
+                    $this->primeBatchCaches($batch);
 
                     foreach ($batch as $element) {
                         $fieldContext = $this->resolveFieldContext($element, $fieldAudit->fieldId);
@@ -126,7 +125,7 @@ class ContentMigrationService extends Component
                                 continue;
                             }
 
-                            if ($this->isMigratedInBatch($element) && $this->migratedTargetIsCurrent($element, $fieldMapping->targetHandle, $conversion['payload'])) {
+                            if ($this->migratedTargetIsCurrent($element, $fieldMapping->targetHandle, $conversion['payload'])) {
                                 $this->recordSkipped($result, $options, $fieldAudit->handle, $fieldAudit->uid, $element, 'Already migrated.');
                                 continue;
                             }
@@ -148,6 +147,7 @@ class ContentMigrationService extends Component
                                     'siteId' => $element->siteId,
                                     'mode' => 'dry-run',
                                     'payload' => $conversion['summary'],
+                                    'warnings' => $conversion['warnings'],
                                     'backupPath' => $backupPath,
                                 ]);
                                 continue;
@@ -182,6 +182,7 @@ class ContentMigrationService extends Component
                             $result->recordError([
                                 'field' => $fieldAudit->handle,
                                 'elementId' => $element->id ?? null,
+                                'siteId' => $element->siteId ?? null,
                                 'reason' => $e->getMessage(),
                             ]);
                         }
@@ -221,7 +222,7 @@ class ContentMigrationService extends Component
         $unverified = [];
         foreach ($this->buildElementQueries($fieldAudit->containers) as $query) {
             foreach ($query->batch(100) as $batch) {
-                $this->primeBatchCaches($fieldAudit, $batch);
+                $this->primeBatchCaches($batch);
 
                 foreach ($batch as $element) {
                     $fieldContext = $this->resolveFieldContext($element, $fieldAudit->fieldId);
@@ -313,10 +314,9 @@ class ContentMigrationService extends Component
         return array_keys($layoutIds);
     }
 
-    private function primeBatchCaches(FieldAudit $fieldAudit, array $batch): void
+    private function primeBatchCaches(array $batch): void
     {
         $this->rawContentCache = [];
-        $this->migratedStateCache = LinkMigrator::$plugin->getState()->migratedMap('content', $fieldAudit->uid, $batch);
 
         $condition = $this->buildElementSiteCondition($batch);
         if ($condition === null) {
@@ -372,11 +372,6 @@ class ContentMigrationService extends Component
         return ['or', ...array_values($pairs)];
     }
 
-    private function isMigratedInBatch(ElementInterface $element): bool
-    {
-        return $this->migratedStateCache[$this->elementKey($element)] ?? false;
-    }
-
     private function migratedTargetIsCurrent(ElementInterface $element, string $targetHandle, array $expectedPayload): bool
     {
         $stored = $this->readNativePayload($element, $targetHandle);
@@ -387,10 +382,30 @@ class ContentMigrationService extends Component
             }
         }
 
+        // Versions up to 1.5.0 let every site link to the element in the primary site.
+        $expectedSite = $this->referencedSiteId($expectedPayload['value'] ?? null);
+        if ($expectedSite !== null && is_array($stored) && $this->referencedSiteId($stored['value'] ?? null) !== $expectedSite) {
+            return false;
+        }
+
         $actual = $this->normalizeNativePayload($stored);
         $expected = $this->normalizeNativePayload($expectedPayload);
 
         return $actual !== null && $expected !== null && $actual === $expected;
+    }
+
+    /**
+     * The value Craft stores for a link to an element. An ID alone would become a link to the
+     * element in the current site, which is the primary site for every console command.
+     */
+    private function elementReference(string $type, ElementInterface $element): string
+    {
+        return sprintf('{%s:%d@%d:url}', $type, $element->id, $element->siteId);
+    }
+
+    private function referencedSiteId(mixed $value): ?int
+    {
+        return is_string($value) && preg_match('/^\{\w+:\d+@(\d+)/', $value, $matches) === 1 ? (int)$matches[1] : null;
     }
 
     private function readNativePayload(ElementInterface $element, string $targetHandle): mixed
@@ -613,6 +628,7 @@ class ContentMigrationService extends Component
         $result->addWarning([
             'field' => $fieldHandle,
             'elementId' => $element->id,
+            'siteId' => $element->siteId,
             'warnings' => $warnings,
         ]);
     }
@@ -806,15 +822,7 @@ class ContentMigrationService extends Component
                 ];
             }
 
-            if (is_numeric($linkedSiteId) && is_numeric($elementSiteId) && (int)$linkedSiteId !== (int)$elementSiteId) {
-                $warnings[] = sprintf(
-                    'Hyper linkSiteId %d differs from owner siteId %d; Craft native Link stores the element ID only.',
-                    (int)$linkedSiteId,
-                    (int)$elementSiteId
-                );
-            }
-
-            $linkValue = $element->id;
+            $linkValue = $this->elementReference($nativeType, $element);
         }
 
         $payload = array_filter([
@@ -904,7 +912,7 @@ class ContentMigrationService extends Component
         if (!is_string($type) || !in_array($type, $targetField->types, true)) {
             return [
                 'status' => 'unsupported',
-                'warnings' => [sprintf('Prepared native Link field does not allow the %s link type.', (string)$type)],
+                'warnings' => [sprintf('Prepared native Link field does not allow the %s link type. Enable it in the settings of the native field and run the content migration again.', (string)$type)],
                 'backup' => $conversion['backup'],
             ];
         }
@@ -1035,14 +1043,7 @@ class ContentMigrationService extends Component
                 ];
             }
 
-            if (is_numeric($linkedSiteId) && is_numeric($elementSiteId) && (int)$linkedSiteId !== (int)$elementSiteId) {
-                $warnings[] = sprintf(
-                    'Typed Link linkedSiteId %d differs from owner siteId %d; Craft native Link stores the element ID only.',
-                    (int)$linkedSiteId,
-                    (int)$elementSiteId
-                );
-            }
-            $linkValue = $element->id;
+            $linkValue = $this->elementReference($nativeType, $element);
         } elseif (!is_string($linkValue) || trim($linkValue) === '') {
             return [
                 'status' => 'unsupported',

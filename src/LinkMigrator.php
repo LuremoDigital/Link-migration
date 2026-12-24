@@ -9,7 +9,9 @@ use luremo\linkmigrator\services\AuditService;
 use luremo\linkmigrator\services\ContentMigrationService;
 use luremo\linkmigrator\services\CutoverService;
 use luremo\linkmigrator\services\FieldMigrationService;
+use luremo\linkmigrator\services\LayoutService;
 use luremo\linkmigrator\services\MappingStrategyService;
+use luremo\linkmigrator\services\PlanService;
 use luremo\linkmigrator\services\ReportService;
 use luremo\linkmigrator\services\StateService;
 
@@ -33,12 +35,15 @@ class LinkMigrator extends Plugin
             'fieldMigration' => FieldMigrationService::class,
             'contentMigration' => ContentMigrationService::class,
             'cutover' => CutoverService::class,
+            'layouts' => LayoutService::class,
+            'plan' => PlanService::class,
             'report' => ReportService::class,
             'state' => StateService::class,
         ]);
 
         if (Craft::$app instanceof ConsoleApplication) {
             $this->controllerNamespace = 'luremo\\linkmigrator\\console\\controllers';
+            $this->defaultRoute = 'guide';
         }
     }
 
@@ -70,6 +75,18 @@ class LinkMigrator extends Plugin
     {
         /** @var CutoverService */
         return $this->get('cutover');
+    }
+
+    public function getLayouts(): LayoutService
+    {
+        /** @var LayoutService */
+        return $this->get('layouts');
+    }
+
+    public function getPlan(): PlanService
+    {
+        /** @var PlanService */
+        return $this->get('plan');
     }
 
     public function getReport(): ReportService

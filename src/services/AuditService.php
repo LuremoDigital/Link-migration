@@ -18,7 +18,7 @@ class AuditService extends Component
     private const MISMATCH_PATTERNS = [
         [
             'pattern' => '.text',
-            'replacement' => '.label plus source-specific fallback/precedence review',
+            'replacement' => '.label. Check links without a text of their own: a native link then shows the title or address of its target',
             'reason' => 'Source link text can include fallback behavior that LinkData `.label` does not reproduce.',
             'sourceScoped' => true,
         ],
@@ -175,7 +175,7 @@ class AuditService extends Component
         ],
         [
             'pattern' => 'getText(',
-            'replacement' => '.label plus explicit fallback/precedence handling',
+            'replacement' => '.label. Check links without a text of their own: a native link then shows the title or address of its target, not the fallback you pass here',
             'reason' => 'Typed Link checks custom, intrinsic, default, then fallback text; LinkData exposes one effective label.',
             'sourceScoped' => true,
         ],
@@ -194,8 +194,8 @@ class AuditService extends Component
         ],
         [
             'pattern' => 'getSiteId(',
-            'replacement' => 'use owner-site .element.siteId; the cross-site target site is not preserved',
-            'reason' => 'Craft native Link cannot preserve a linkedSiteId that differs from the owner site.',
+            'replacement' => '.element.siteId',
+            'reason' => 'LinkData has no site property; the linked element knows its site.',
             'aliases' => ['.siteId'],
             'sourceScoped' => true,
         ],
@@ -241,8 +241,8 @@ class AuditService extends Component
         ],
         [
             'pattern' => 'linkedSiteId',
-            'replacement' => 'owner-site element.siteId; the cross-site target site is not preserved',
-            'reason' => 'Craft native Link cannot preserve a linkedSiteId that differs from the owner site.',
+            'replacement' => '.element.siteId',
+            'reason' => 'LinkData has no site property; the linked element knows its site.',
             'sourceScoped' => true,
         ],
         [
@@ -344,6 +344,18 @@ class AuditService extends Component
                 $audit->mapping->status = MappingDecision::STATUS_UNSUPPORTED;
                 $audit->mapping->unsupportedReasons[] = 'Typed Link Field is not installed and enabled, so its values cannot be hydrated for migration.';
             }
+            foreach ($this->layoutHandles($audit->containers, $audit->uid) as $handles) {
+                array_push($audit->layoutHandles, ...$handles);
+                if (count($handles) > 1) {
+                    // There is one native field for each source field, so the values of the second
+                    // place would have nowhere to go.
+                    $audit->mapping->status = MappingDecision::STATUS_UNSUPPORTED;
+                    $audit->mapping->unsupportedReasons[] = sprintf(
+                        'The field is used more than once in the same field layout (%s). Give each place its own field first.',
+                        implode(', ', $handles),
+                    );
+                }
+            }
             $audit->warnings = $audit->mapping->warnings;
 
             $fieldsByHandle[$audit->handle] = $audit;
@@ -356,7 +368,9 @@ class AuditService extends Component
         $result->fields = array_values($fieldsByHandle);
 
         $result->codeReferences = $this->findCodeReferences();
-        $result->mismatchReferences = $this->findMismatchReferences(array_keys($fieldsByHandle));
+        $result->mismatchReferences = $this->findMismatchReferences(array_values(array_unique(array_merge(
+            ...array_map(static fn(FieldAudit $field) => $field->templateHandles(), $result->fields),
+        ))));
         $result->notes = [
             'Source plugins must remain installed and enabled during content migration so existing field values can still be hydrated.',
             'Content migration should be rerun in each environment because content is environment-specific.',
@@ -364,6 +378,22 @@ class AuditService extends Component
         ];
 
         return $result;
+    }
+
+    /**
+     * The handles that each layout has for a field. A layout can give a field its own handle.
+     *
+     * @return string[][]
+     */
+    private function layoutHandles(array $layouts, string $fieldUid): array
+    {
+        return array_map(static fn($layout) => array_values(array_map(
+            static fn($element) => $element->attribute(),
+            array_filter(
+                $layout->getCustomFieldElements(),
+                static fn($element) => $element->getFieldUid() === $fieldUid,
+            ),
+        )), $layouts);
     }
 
     private function sourceKind(object $field, string $storedType): ?string
@@ -666,41 +696,88 @@ class AuditService extends Component
             'Hyper',
         ];
 
-        $roots = [
-            Craft::getAlias('@root/templates'),
-            Craft::getAlias('@root/modules'),
-            Craft::getAlias('@root/src'),
-            Craft::getAlias('@root/config'),
-        ];
-
         $references = [];
 
-        foreach ($roots as $root) {
-            if (!$root || !is_dir($root)) {
+        foreach ($this->codeFiles() as $fileInfo) {
+            $contents = @file($fileInfo->getPathname());
+            if ($contents === false) {
                 continue;
             }
 
-            $iterator = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($root));
-            foreach ($iterator as $fileInfo) {
-                if (!$fileInfo->isFile()) {
-                    continue;
+            foreach ($contents as $lineNumber => $line) {
+                foreach ($patterns as $pattern) {
+                    if (str_contains($line, $pattern)) {
+                        $references[] = [
+                            'file' => $fileInfo->getPathname(),
+                            'line' => $lineNumber + 1,
+                            'pattern' => $pattern,
+                            'snippet' => trim($line),
+                        ];
+                    }
                 }
+            }
+        }
 
-                $contents = @file($fileInfo->getPathname());
-                if ($contents === false) {
-                    continue;
+        return $references;
+    }
+
+    /**
+     * Files whose code can use a link value. The project config is left out: it describes the
+     * source fields themselves, so it would always match.
+     *
+     * @return \Generator<\SplFileInfo>
+     */
+    private function codeFiles(): \Generator
+    {
+        $projectConfig = realpath((string)Craft::getAlias('@root/config/project', false));
+        $seen = [];
+
+        foreach (['@root/templates', '@templates', '@root/modules', '@root/src', '@root/config'] as $alias) {
+            $root = Craft::getAlias($alias, false);
+            $realRoot = $root ? realpath($root) : false;
+            if (!$realRoot || !is_dir($realRoot) || isset($seen[$realRoot])) {
+                continue;
+            }
+            $seen[$realRoot] = true;
+
+            $files = new \RecursiveIteratorIterator(new \RecursiveCallbackFilterIterator(
+                new \RecursiveDirectoryIterator($root, \FilesystemIterator::SKIP_DOTS),
+                static fn(\SplFileInfo $file): bool => $projectConfig === false || $file->getRealPath() !== $projectConfig,
+            ));
+            foreach ($files as $file) {
+                if ($file->isFile()) {
+                    yield $file;
                 }
+            }
+        }
+    }
 
-                foreach ($contents as $lineNumber => $line) {
-                    foreach ($patterns as $pattern) {
-                        if (str_contains($line, $pattern)) {
-                            $references[] = [
-                                'file' => $fileInfo->getPathname(),
-                                'line' => $lineNumber + 1,
-                                'pattern' => $pattern,
-                                'snippet' => trim($line),
-                            ];
-                        }
+    /**
+     * Finds the lines that read one of these field handles, such as `entry.ctaLink`.
+     *
+     * @param string[] $handles
+     * @return array<string, array{file: string, line: int, snippet: string}[]>
+     */
+    public function findHandleReferences(array $handles): array
+    {
+        $references = array_fill_keys($handles, []);
+
+        foreach ($this->codeFiles() as $fileInfo) {
+            $contents = @file($fileInfo->getPathname());
+            if ($contents === false) {
+                continue;
+            }
+
+            $lines = $this->withoutCommentLines($contents, strtolower($fileInfo->getExtension()) === 'php');
+            foreach ($lines as $lineNumber => $line) {
+                foreach ($handles as $handle) {
+                    $pattern = '/(?:\.|->|[\[(]\s*[\'"])' . preg_quote($handle, '/') . '(?![A-Za-z0-9_])/';
+                    if (preg_match($pattern, $line) === 1) {
+                        $references[$handle][] = [
+                            'file' => $fileInfo->getPathname(),
+                            'line' => $lineNumber + 1,
+                            'snippet' => trim($contents[$lineNumber]),
+                        ];
                     }
                 }
             }
@@ -711,53 +788,35 @@ class AuditService extends Component
 
     public function findMismatchReferences(array $sourceFieldHandles = []): array
     {
-        $roots = [
-            Craft::getAlias('@root/templates'),
-            Craft::getAlias('@root/modules'),
-            Craft::getAlias('@root/src'),
-            Craft::getAlias('@root/config'),
-        ];
-
         $matches = [];
 
-        foreach ($roots as $root) {
-            if (!$root || !is_dir($root)) {
+        foreach ($this->codeFiles() as $fileInfo) {
+            $contents = @file($fileInfo->getPathname());
+            if ($contents === false) {
                 continue;
             }
+            $scanContents = $this->withoutCommentLines(
+                $contents,
+                strtolower($fileInfo->getExtension()) === 'php',
+            );
+            $sourceReferences = $this->sourceReferencesByLine($scanContents, $sourceFieldHandles);
 
-            $iterator = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($root));
-            foreach ($iterator as $fileInfo) {
-                if (!$fileInfo->isFile()) {
-                    continue;
-                }
-
-                $contents = @file($fileInfo->getPathname());
-                if ($contents === false) {
-                    continue;
-                }
-                $scanContents = $this->withoutCommentLines(
-                    $contents,
-                    strtolower($fileInfo->getExtension()) === 'php',
-                );
-                $sourceReferences = $this->sourceReferencesByLine($scanContents, $sourceFieldHandles);
-
-                foreach ($scanContents as $lineNumber => $line) {
-                    foreach (self::MISMATCH_PATTERNS as $mismatch) {
-                        foreach ([$mismatch['pattern'], ...($mismatch['aliases'] ?? [])] as $pattern) {
-                            $candidate = [...$mismatch, 'pattern' => $pattern];
-                            if (!$this->lineMatchesMismatch($scanContents, $lineNumber, $candidate, $sourceReferences[$lineNumber])) {
-                                continue;
-                            }
-
-                            $matches[] = [
-                                'file' => $fileInfo->getPathname(),
-                                'line' => $lineNumber + 1,
-                                'pattern' => $pattern,
-                                'replacement' => $mismatch['replacement'],
-                                'reason' => $mismatch['reason'],
-                                'snippet' => trim($contents[$lineNumber]),
-                            ];
+            foreach ($scanContents as $lineNumber => $line) {
+                foreach (self::MISMATCH_PATTERNS as $mismatch) {
+                    foreach ([$mismatch['pattern'], ...($mismatch['aliases'] ?? [])] as $pattern) {
+                        $candidate = [...$mismatch, 'pattern' => $pattern];
+                        if (!$this->lineMatchesMismatch($scanContents, $lineNumber, $candidate, $sourceReferences[$lineNumber])) {
+                            continue;
                         }
+
+                        $matches[] = [
+                            'file' => $fileInfo->getPathname(),
+                            'line' => $lineNumber + 1,
+                            'pattern' => $pattern,
+                            'replacement' => $mismatch['replacement'],
+                            'reason' => $mismatch['reason'],
+                            'snippet' => trim($contents[$lineNumber]),
+                        ];
                     }
                 }
             }

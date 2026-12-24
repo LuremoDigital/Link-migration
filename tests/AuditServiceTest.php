@@ -227,7 +227,7 @@ TWIG,
         self::assertSame(1, array_count_values($patterns)['.site']);
     }
 
-    public function testMismatchScannerWarnsThatCrossSiteTargetsAreLossy(): void
+    public function testMismatchScannerReadsTheSiteFromTheLinkedElement(): void
     {
         $matches = $this->scan([
             'templates/typed-link.twig' => <<<'TWIG'
@@ -236,8 +236,9 @@ TWIG,
 TWIG,
         ]);
 
+        self::assertCount(2, $matches);
         foreach ($matches as $match) {
-            self::assertStringContainsString('cannot preserve', $match['reason']);
+            self::assertSame('.element.siteId', $match['replacement']);
         }
     }
 
@@ -517,12 +518,48 @@ PHP,
             ->invoke(new AuditService(), $settings);
     }
 
+    public function testProjectConfigIsNotTemplateCode(): void
+    {
+        $matches = $this->scan([
+            'config/project/fields/cta.yaml' => "type: verbb\\hyper\\links\\Url\n",
+            'config/app.php' => "<?php return ['x' => 'verbb\\hyper\\links\\Url'];\n",
+        ]);
+
+        self::assertCount(1, $matches);
+        self::assertStringEndsWith('app.php', $matches[0]['file']);
+    }
+
+    public function testFindsTheLinesThatReadAFieldHandle(): void
+    {
+        $references = $this->withFiles([
+            'templates/a.twig' => implode("\n", [
+                '{{ entry.cta.url }}',
+                '{{ entry.ctaNative.url }}',
+                '<a class="cta">',
+                "{{ entry['cta'].url }}",
+                '{# entry.cta #}',
+            ]),
+            'src/A.php' => "<?php\n\$entry->getFieldValue('cta');\n// \$entry->cta\n\$entry->cta;\n",
+        ], static fn() => (new AuditService())->findHandleReferences(['cta', 'other']));
+
+        $places = array_map(static fn(array $item) => basename($item['file']) . ':' . $item['line'], $references['cta']);
+        sort($places);
+        self::assertSame(['A.php:2', 'A.php:4', 'a.twig:1', 'a.twig:4'], $places);
+        self::assertSame([], $references['other']);
+    }
+
     private function scan(array $files, array $sourceFieldHandles = ['cta']): array
     {
+        return $this->withFiles($files, static fn() => (new AuditService())->findMismatchReferences($sourceFieldHandles));
+    }
+
+    private function withFiles(array $files, callable $callback): array
+    {
         $root = sys_get_temp_dir() . '/link-migrator-' . bin2hex(random_bytes(4));
-        mkdir($root . '/templates', 0777, true);
-        mkdir($root . '/src', 0777, true);
         foreach ($files as $path => $contents) {
+            if (!is_dir(dirname($root . '/' . $path))) {
+                mkdir(dirname($root . '/' . $path), 0777, true);
+            }
             file_put_contents($root . '/' . $path, $contents);
         }
 
@@ -530,15 +567,10 @@ PHP,
         Craft::setAlias('@root', $root);
 
         try {
-            return (new AuditService())->findMismatchReferences($sourceFieldHandles);
+            return $callback();
         } finally {
             Craft::setAlias('@root', $previousRoot === false ? null : $previousRoot);
-            foreach (array_keys($files) as $path) {
-                unlink($root . '/' . $path);
-            }
-            rmdir($root . '/templates');
-            rmdir($root . '/src');
-            rmdir($root);
+            \yii\helpers\FileHelper::removeDirectory($root);
         }
     }
 }

@@ -385,51 +385,33 @@ class FieldMigrationService extends Component
 
     private function attachPreparedFieldToLayouts(object $sourceField, Link $targetField): void
     {
-        $fieldsService = Craft::$app->getFields();
+        $layouts = LinkMigrator::$plugin->getLayouts();
 
-        foreach ($fieldsService->findFieldUsages($sourceField) as $layout) {
-            if (!method_exists($layout, 'getTabs') || !method_exists($layout, 'getCustomFieldElements')) {
+        foreach (Craft::$app->getFields()->findFieldUsages($sourceField) as $layout) {
+            if ($layouts->hasField($layout, $targetField)) {
                 continue;
             }
 
-            $hasTarget = false;
-            foreach ($layout->getCustomFieldElements() as $layoutElement) {
-                if ($layoutElement instanceof CustomField && $layoutElement->getFieldUid() === $targetField->uid) {
-                    $hasTarget = true;
-                    break;
-                }
-            }
-
-            if ($hasTarget) {
-                continue;
-            }
-
-            foreach ($layout->getTabs() as $tab) {
-                $elements = $tab->getElements();
-                $updated = [];
-                $changed = false;
-
-                foreach ($elements as $element) {
-                    $updated[] = $element;
-
-                    if (!$element instanceof CustomField || $element->getFieldUid() !== $sourceField->uid) {
-                        continue;
+            // Versions up to 1.5.0 placed the field in the database only; saving again repairs that.
+            if ($layouts->findElement($layout, $targetField) === null) {
+                foreach ($layout->getTabs() as $tab) {
+                    $updated = [];
+                    foreach ($tab->getElements() as $element) {
+                        $updated[] = $element;
+                        if ($element instanceof CustomField && $element->getFieldUid() === $sourceField->uid) {
+                            $nativeElement = $layouts->nativeElement($element, $targetField);
+                            $nativeElement->label = $layouts->interimLabel($element);
+                            $updated[] = $nativeElement;
+                        }
                     }
 
-                    $updated[] = new CustomField($targetField, [
-                        'label' => $element->label,
-                        'instructions' => $element->instructions,
-                        'required' => $element->required,
-                    ]);
-                    $changed = true;
-                }
-
-                if ($changed) {
-                    $tab->setElements($updated);
+                    if (count($updated) !== count($tab->getElements())) {
+                        $tab->setElements($updated);
+                    }
                 }
             }
 
-            $fieldsService->saveLayout($layout);
+            $layouts->save($layout);
         }
     }
 }
