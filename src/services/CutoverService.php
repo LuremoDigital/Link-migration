@@ -64,21 +64,29 @@ class CutoverService extends Component
                     ));
                 }
 
+                // Either a bool for every field, or the handles of the fields to keep it for.
+                $keepHandles = $options['keepHandles'] ?? false;
+                $keepHandle = is_array($keepHandles)
+                    ? in_array($fieldAudit->handle, $keepHandles, true)
+                    : (bool)$keepHandles;
+
                 if (!empty($options['dryRun'])) {
                     $result->finalized[] = [
                         'field' => $fieldAudit->handle,
                         'target' => $mapping->targetHandle,
+                        'handleKept' => $keepHandle,
                         'mode' => 'dry-run',
                     ];
                     continue;
                 }
 
-                $this->replaceFieldInLayouts($sourceField, $targetField);
+                $this->replaceFieldInLayouts($sourceField, $targetField, $keepHandle);
                 LinkMigrator::$plugin->getState()->markFinalized($fieldAudit->uid);
 
                 $result->finalized[] = [
                     'field' => $fieldAudit->handle,
                     'target' => $mapping->targetHandle,
+                    'handleKept' => $keepHandle,
                     'mode' => 'write',
                 ];
             } catch (\Throwable $e) {
@@ -92,51 +100,48 @@ class CutoverService extends Component
         return $result;
     }
 
-    private function replaceFieldInLayouts(object $sourceField, object $targetField): void
+    /**
+     * @param bool $keepHandle Whether the native field takes over the handle that the source field
+     * has in each layout, so that templates can keep using it.
+     */
+    private function replaceFieldInLayouts(object $sourceField, object $targetField, bool $keepHandle): void
     {
-        $fieldsService = Craft::$app->getFields();
+        $layouts = LinkMigrator::$plugin->getLayouts();
 
-        foreach ($fieldsService->findFieldUsages($sourceField) as $layout) {
-            if (!method_exists($layout, 'getTabs')) {
-                continue;
+        foreach (Craft::$app->getFields()->findFieldUsages($sourceField) as $layout) {
+            $sourceElement = $layouts->findElement($layout, $sourceField);
+            $targetElement = $layouts->findElement($layout, $targetField);
+            $isPlaced = $targetElement !== null;
+            $targetElement ??= $layouts->nativeElement($sourceElement, $targetField);
+
+            if ($targetElement->label === $layouts->interimLabel($sourceElement)) {
+                $targetElement->label = $sourceElement->label;
             }
+            if ($keepHandle) {
+                $targetElement->handle = $sourceElement->attribute();
+            }
+            // The element copies its label and handle to the field when the field is set.
+            $targetElement->setField($targetField);
 
             foreach ($layout->getTabs() as $tab) {
                 $elements = $tab->getElements();
                 $updated = [];
-                $changed = false;
-                $targetPresent = false;
-
-                foreach ($elements as $element) {
-                    if ($element instanceof CustomField && $element->getFieldUid() === $targetField->uid) {
-                        $targetPresent = true;
-                    }
-                }
 
                 foreach ($elements as $element) {
                     if (!$element instanceof CustomField || $element->getFieldUid() !== $sourceField->uid) {
                         $updated[] = $element;
-                        continue;
+                    } elseif (!$isPlaced) {
+                        $updated[] = $targetElement;
+                        $isPlaced = true;
                     }
-
-                    if (!$targetPresent) {
-                        $updated[] = new CustomField($targetField, [
-                            'label' => $element->label,
-                            'instructions' => $element->instructions,
-                            'required' => $element->required,
-                        ]);
-                        $targetPresent = true;
-                    }
-
-                    $changed = true;
                 }
 
-                if ($changed) {
+                if ($updated !== $elements) {
                     $tab->setElements($updated);
                 }
             }
 
-            $fieldsService->saveLayout($layout);
+            $layouts->save($layout);
         }
     }
 

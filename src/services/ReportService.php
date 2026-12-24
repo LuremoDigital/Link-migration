@@ -89,7 +89,7 @@ class ReportService extends Component
         $controller->stdout("- Finalize only updates field layouts; v1 does not delete Hyper fields automatically.\n\n");
     }
 
-    public function writeFieldResult(MigrationReport $report, FieldMigrationResult $result, Controller $controller): void
+    public function writeFieldResult(MigrationReport $report, FieldMigrationResult $result, ?Controller $controller = null): void
     {
         $payload = [
             'summary' => [
@@ -106,10 +106,10 @@ class ReportService extends Component
         ];
 
         $this->persist($report, $payload);
-        $controller->stdout($this->renderSummary($payload['summary']));
+        $controller?->stdout($this->renderSummary($payload['summary']));
     }
 
-    public function writeContentResult(MigrationReport $report, ContentMigrationResult $result, Controller $controller): void
+    public function writeContentResult(MigrationReport $report, ContentMigrationResult $result, ?Controller $controller = null): void
     {
         $payload = [
             'summary' => [
@@ -135,10 +135,10 @@ class ReportService extends Component
         ];
 
         $this->persist($report, $payload);
-        $controller->stdout($this->renderSummary($payload['summary']));
+        $controller?->stdout($this->renderSummary($payload['summary']));
     }
 
-    public function writeCutoverResult(MigrationReport $report, CutoverResult $result, Controller $controller): void
+    public function writeCutoverResult(MigrationReport $report, CutoverResult $result, ?Controller $controller = null): void
     {
         $payload = [
             'summary' => [
@@ -152,7 +152,7 @@ class ReportService extends Component
         ];
 
         $this->persist($report, $payload);
-        $controller->stdout($this->renderSummary($payload['summary']));
+        $controller?->stdout($this->renderSummary($payload['summary']));
     }
 
     private function persist(MigrationReport $report, array $payload): void

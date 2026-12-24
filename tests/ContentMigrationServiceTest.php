@@ -128,6 +128,39 @@ final class ContentMigrationServiceTest extends TestCase
         }
     }
 
+    public function testElementLinksKeepTheirSite(): void
+    {
+        $linked = $this->createStub(\craft\elements\Entry::class);
+        $linked->id = 15;
+        $linked->siteId = 2;
+
+        foreach ([
+            'convertHyperValue' => ['type' => 'entry', 'linkValue' => 15, 'linkSiteId' => 2, 'element' => $linked],
+            'convertTypedLinkValue' => ['type' => 'entry', 'linkedId' => 15, 'linkedSiteId' => 2, 'element' => $linked],
+        ] as $name => $value) {
+            $conversion = (new \ReflectionMethod(ContentMigrationService::class, $name))
+                ->invoke(new ContentMigrationService(), $value, 1);
+
+            self::assertSame('{entry:15@2:url}', $conversion['payload']['value'], $name);
+            self::assertSame([], $conversion['warnings'], $name);
+        }
+    }
+
+    public function testNativeLinkToTheElementInAnotherSiteIsNotCurrent(): void
+    {
+        $method = new \ReflectionMethod(ContentMigrationService::class, 'migratedTargetIsCurrent');
+
+        foreach (['{entry:15@1:url}' => false, '{entry:15@2:url}' => true, '{entry:16@2:url}' => false] as $stored => $isCurrent) {
+            $element = $this->createStub(ElementInterface::class);
+            $element->method('getSerializedFieldValues')->willReturn(['ctaNative' => ['type' => 'entry', 'value' => $stored]]);
+
+            self::assertSame($isCurrent, $method->invoke(new ContentMigrationService(), $element, 'ctaNative', [
+                'type' => 'entry',
+                'value' => '{entry:15@2:url}',
+            ]), $stored);
+        }
+    }
+
     public function testNamesTheHyper3HandleTheFieldNoLongerKnows(): void
     {
         $conversion = (new \ReflectionMethod(ContentMigrationService::class, 'convertHyperValue'))->invoke(
