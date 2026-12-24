@@ -78,7 +78,14 @@ class ContentMigrationService extends Component
 
             $fieldHadErrors = false;
             $fieldHadWarnings = false;
-            foreach ($this->buildElementQueries($fieldAudit->containers) as $query) {
+            $queries = $this->buildElementQueries($fieldAudit->containers);
+            if (empty($options['dryRun'])) {
+                // Saving an entry in one site makes Craft store a revision of all its sites,
+                // including the ones this run has not reached yet. Migrate those last.
+                $lastElementId = (int)(new Query())->from(['{{%elements}}'])->max('[[id]]');
+                array_push($queries, ...$this->buildElementQueries($fieldAudit->containers, $lastElementId));
+            }
+            foreach ($queries as $query) {
                 foreach ($query->batch($batchSize) as $batch) {
                     $this->primeBatchCaches($fieldAudit, $batch);
 
@@ -265,7 +272,7 @@ class ContentMigrationService extends Component
     /**
      * @return ElementQuery[]
      */
-    private function buildElementQueries(array $containers): array
+    private function buildElementQueries(array $containers, ?int $afterElementId = null): array
     {
         $classes = [];
 
@@ -284,6 +291,9 @@ class ContentMigrationService extends Component
         foreach (array_keys($classes) as $class) {
             /** @var ElementQuery $query */
             $query = $class::find()->status(null)->site('*')->drafts(null)->revisions(null)->provisionalDrafts(null)->trashed(null);
+            if ($afterElementId !== null) {
+                $query->id("> $afterElementId");
+            }
             $queries[] = $query;
         }
 
@@ -369,7 +379,15 @@ class ContentMigrationService extends Component
 
     private function migratedTargetIsCurrent(ElementInterface $element, string $targetHandle, array $expectedPayload): bool
     {
-        $actual = $this->normalizeNativePayload($this->readNativePayload($element, $targetHandle));
+        $stored = $this->readNativePayload($element, $targetHandle);
+        // Versions up to 1.5.0 dropped these Hyper attributes; a value without them is not done yet.
+        foreach (['title', 'ariaLabel'] as $attribute) {
+            if (!empty($expectedPayload[$attribute]) && is_array($stored) && empty($stored[$attribute])) {
+                return false;
+            }
+        }
+
+        $actual = $this->normalizeNativePayload($stored);
         $expected = $this->normalizeNativePayload($expectedPayload);
 
         return $actual !== null && $expected !== null && $actual === $expected;
@@ -720,7 +738,8 @@ class ContentMigrationService extends Component
         $text = $this->readHyperProperty($value, ['text', 'label', 'linkText']);
         $target = $this->readHyperProperty($value, ['target', 'newWindow']);
         $urlSuffix = $this->readHyperProperty($value, ['urlSuffix']);
-        $title = $this->readHyperProperty($value, ['title']);
+        $title = $this->readHyperProperty($value, ['linkTitle', 'title']);
+        $ariaLabel = $this->readHyperProperty($value, ['ariaLabel']);
         $class = $this->readHyperProperty($value, ['class', 'classes']);
         $id = $this->readHyperProperty($value, ['id']);
         $rel = $this->readHyperProperty($value, ['rel']);
@@ -808,6 +827,7 @@ class ContentMigrationService extends Component
             'class' => $class,
             'id' => $id,
             'rel' => $rel,
+            'ariaLabel' => $ariaLabel,
         ], static fn($item) => $item !== null && $item !== '');
 
         return [
@@ -909,6 +929,25 @@ class ContentMigrationService extends Component
             }
             $payload['value'] = $normalized;
             $conversion['summary']['value'] = $normalized;
+        }
+
+        if ($sourceKind === 'hyper') {
+            foreach (['title', 'ariaLabel'] as $attribute) {
+                if (empty($payload[$attribute])) {
+                    continue;
+                }
+
+                if (!property_exists($targetField, 'advancedFields')) {
+                    // This Craft version has no place for the attribute, so a warning could never be resolved.
+                    unset($payload[$attribute]);
+                } elseif (!in_array($attribute, $targetField->advancedFields, true)) {
+                    unset($payload[$attribute]);
+                    $conversion['warnings'][] = sprintf(
+                        'Prepared native Link field cannot store the Hyper %1$s. Enable %1$s under Advanced Fields of the native field and run the content migration again.',
+                        $attribute === 'title' ? 'Title Text' : 'ARIA Label',
+                    );
+                }
+            }
         }
 
         if ($sourceKind === 'typed-link') {
