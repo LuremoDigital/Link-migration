@@ -59,6 +59,18 @@ final class ContentMigrationServiceTest extends TestCase
     protected function setUp(): void
     {
         $this->previousApp = Craft::$app;
+        // Craft asks for the plugin of each link type class when a Link field reads a value.
+        Craft::$app = new class {
+            public function getPlugins(): self
+            {
+                return $this;
+            }
+
+            public function getPluginHandleByClass(): ?string
+            {
+                return null;
+            }
+        };
     }
 
     protected function tearDown(): void
@@ -382,19 +394,6 @@ final class ContentMigrationServiceTest extends TestCase
 
     private function nativeField(array $config = []): Link
     {
-        // Craft asks for the plugin of each link type class when a Link field reads a value.
-        Craft::$app = new class {
-            public function getPlugins(): self
-            {
-                return $this;
-            }
-
-            public function getPluginHandleByClass(): ?string
-            {
-                return null;
-            }
-        };
-
         return new Link($config + [
             'handle' => 'ctaNative',
             'types' => ['url', 'entry'],
@@ -885,6 +884,7 @@ final class ContentMigrationServiceTest extends TestCase
 
     public function testAppliesTypedLinkDefaultTextInsteadOfDisabledCustomText(): void
     {
+        Craft::$app = null;
         $method = new \ReflectionMethod(ContentMigrationService::class, 'convertSourceValue');
         $field = new FieldAudit([
             'sourceKind' => 'typed-link',
