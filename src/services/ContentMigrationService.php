@@ -22,7 +22,10 @@ use luremo\linkmigrator\models\AuditResult;
 use luremo\linkmigrator\models\ContentMigrationResult;
 use luremo\linkmigrator\models\FieldAudit;
 use luremo\linkmigrator\models\MappingDecision;
+use yii\base\Event;
 use yii\base\Model;
+use yii\base\ModelEvent;
+use yii\db\BaseActiveRecord;
 
 class ContentMigrationService extends Component
 {
@@ -41,6 +44,7 @@ class ContentMigrationService extends Component
         'download' => 'Download',
     ];
     private const TYPED_LINK_FIELD = 'lenz\\linkfield\\fields\\LinkField';
+    private const TYPED_LINK_RECORD = 'lenz\\linkfield\\records\\LinkRecord';
     private array $fieldContextCache = [];
     private array $rawContentCache = [];
 
@@ -746,7 +750,14 @@ class ContentMigrationService extends Component
             $event->handled = true;
         };
 
-        // Typed Link clears a link to a deleted element whenever its owner is saved, unless the field
+        // Typed Link writes its value whenever the owner is saved, and not always as it was: it clears
+        // links to deleted elements and links of a type that the field no longer allows, and would undo
+        // an edit made after this element was loaded.
+        $keepSourceRow = static function(ModelEvent $event): void {
+            $event->isValid = false;
+        };
+
+        // New rows, such as those of a revision, also lose links to deleted elements, unless the field
         // is required. So act as if it is, also for nested elements that are saved along.
         $fields = [];
         $keepTypedLinks = static function(ElementEvent $event) use (&$fields): void {
@@ -765,11 +776,13 @@ class ContentMigrationService extends Component
 
         $elements = Craft::$app->getElements();
         $revisions = Craft::$app->getRevisions();
+        Event::on(self::TYPED_LINK_RECORD, BaseActiveRecord::EVENT_BEFORE_UPDATE, $keepSourceRow);
         $elements->on(Elements::EVENT_BEFORE_SAVE_ELEMENT, $keepTypedLinks);
         $revisions->on(Revisions::EVENT_BEFORE_CREATE_REVISION, $skipRevision);
         try {
             return $elements->saveElement($element, false, false, false);
         } finally {
+            Event::off(self::TYPED_LINK_RECORD, BaseActiveRecord::EVENT_BEFORE_UPDATE, $keepSourceRow);
             $elements->off(Elements::EVENT_BEFORE_SAVE_ELEMENT, $keepTypedLinks);
             $revisions->off(Revisions::EVENT_BEFORE_CREATE_REVISION, $skipRevision);
             foreach ($fields as [$field, $required]) {
