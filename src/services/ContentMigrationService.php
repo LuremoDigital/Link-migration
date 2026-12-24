@@ -18,6 +18,7 @@ use luremo\linkmigrator\models\AuditResult;
 use luremo\linkmigrator\models\ContentMigrationResult;
 use luremo\linkmigrator\models\FieldAudit;
 use luremo\linkmigrator\models\MappingDecision;
+use yii\base\Model;
 
 class ContentMigrationService extends Component
 {
@@ -35,13 +36,13 @@ class ContentMigrationService extends Component
         'ariaLabel' => 'ARIA Label',
         'download' => 'Download',
     ];
+    private const TYPED_LINK_FIELD = 'lenz\\linkfield\\fields\\LinkField';
     private array $fieldContextCache = [];
     private array $rawContentCache = [];
 
     public function migrate(AuditResult $audit, array $options): ContentMigrationResult
     {
         $result = new ContentMigrationResult();
-        $elements = Craft::$app->getElements();
         $batchSize = (int)($options['batchSize'] ?? 100);
 
         foreach ($audit->fields as $fieldAudit) {
@@ -154,7 +155,7 @@ class ContentMigrationService extends Component
                                 } else {
                                     if (empty($options['dryRun'])) {
                                         $element->setFieldValue($fieldMapping->targetHandle, null);
-                                        if (!$elements->saveElement($element, false, false, false)) {
+                                        if (!$this->saveKeepingTypedLinks($element)) {
                                             throw new \RuntimeException('saveElement() returned false.');
                                         }
                                     }
@@ -233,7 +234,7 @@ class ContentMigrationService extends Component
                             }
 
                             $element->setFieldValue($fieldMapping->targetHandle, $conversion['payload']);
-                            if (!$elements->saveElement($element, false, false, false)) {
+                            if (!$this->saveKeepingTypedLinks($element)) {
                                 throw new \RuntimeException('saveElement() returned false.');
                             }
 
@@ -476,7 +477,7 @@ class ContentMigrationService extends Component
             return false;
         }
 
-        // Typed Link also gives an empty value for some links that still exist, so its copies are only
+        // Typed Link also empties a link when its element is deleted for good, so its copies are only
         // reported, and a revision cannot be edited to solve that.
         if ($fieldAudit->sourceKind === 'typed-link' && $this->rootElement($element)->getIsRevision()) {
             return false;
@@ -700,8 +701,12 @@ class ContentMigrationService extends Component
             return null;
         }
 
-        $values = $element->getSerializedFieldValues([$fieldHandle]);
-        $value = $this->unwrapStoredFieldValue($values[$fieldHandle] ?? null);
+        if ($fieldAudit->sourceKind === 'typed-link') {
+            $value = $this->readTypedLink($element->getFieldValue($fieldHandle));
+        } else {
+            $values = $element->getSerializedFieldValues([$fieldHandle]);
+            $value = $this->unwrapStoredFieldValue($values[$fieldHandle] ?? null);
+        }
 
         if (!$this->isEmptyHyperValue($value)) {
             return $value;
@@ -713,6 +718,46 @@ class ContentMigrationService extends Component
         ], static fn($key) => is_string($key) && $key !== ''));
 
         return $this->unwrapStoredFieldValue($this->getRawFieldValue($element, $rawKeys));
+    }
+
+    /**
+     * Reads the link object instead of its serialized value: Typed Link serializes a link to a deleted
+     * element as an empty one, and emoji as HTML entities.
+     */
+    private function readTypedLink(mixed $link): mixed
+    {
+        return $link instanceof Model && method_exists($link, 'getLinkType')
+            ? ['type' => $link->getLinkType()->name, ...$link->getAttributes()]
+            : $link;
+    }
+
+    /**
+     * Typed Link clears a link to a deleted element whenever its owner is saved, unless the field is
+     * required. The source values have to stay as they are, so act as if it is.
+     */
+    private function saveKeepingTypedLinks(ElementInterface $element): bool
+    {
+        $changedFields = [];
+        foreach ($element->getFieldLayout()?->getCustomFields() ?? [] as $field) {
+            if (!is_a($field, self::TYPED_LINK_FIELD)) {
+                continue;
+            }
+
+            $link = $element->getFieldValue($field->handle);
+            // Leave empty links alone, because a required field stores them differently.
+            if (array_filter($link->getAttributes()) !== [] && !$link->getField()->required) {
+                $changedFields[] = $link->getField();
+                $link->getField()->required = true;
+            }
+        }
+
+        try {
+            return Craft::$app->getElements()->saveElement($element, false, false, false);
+        } finally {
+            foreach ($changedFields as $field) {
+                $field->required = false;
+            }
+        }
     }
 
     private function getRawFieldValue(ElementInterface $element, array $rawKeys): mixed

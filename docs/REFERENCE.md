@@ -147,6 +147,7 @@ Other attributes, and values that Craft would change, such as the class `md:flex
 
 ### Typed Link Field
 
+- When a linked element is deleted for good, Typed Link only keeps the text of the link. That is a link without a destination, as described above. In the Control Panel the field then looks empty. Choose a new destination, or save the entry to clear the text.
 - The default text of the field becomes the label of links without a text of their own.
 - Custom query strings become the URL suffix, with a `?` in front if it was missing.
 - Automatic `noopener noreferrer` moves to `rel` for links that open in a new tab.
