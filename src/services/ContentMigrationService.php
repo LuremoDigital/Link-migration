@@ -21,6 +21,9 @@ use luremo\linkmigrator\models\MappingDecision;
 
 class ContentMigrationService extends Component
 {
+    /** Without the words "native Link field", which tell the guide that a field setting solves it. */
+    private const CLEARED_WARNING = 'The source link was cleared after it was copied, but the native field still has it. Clear the native field too, or fill in the source link again. Then run the content migration again.';
+
     private const NATIVE_LINK_TYPES = ['asset', 'category', 'email', 'entry', 'phone', 'tel', 'url'];
     private const ADVANCED_FIELD_LABELS = [
         'target' => 'Target',
@@ -121,11 +124,6 @@ class ContentMigrationService extends Component
                                 continue;
                             }
 
-                            if ($this->isEmptyHyperValue($value)) {
-                                $this->recordSkipped($result, $options, $fieldAudit->handle, $fieldAudit->uid, $element, 'Empty value.');
-                                continue;
-                            }
-
                             $lostText = $this->textLostInRevision($value, $element);
                             if ($lostText !== null) {
                                 $this->writeWarningBackup($result, $options, $fieldAudit->handle, $element, $this->backupPayload($value));
@@ -135,7 +133,39 @@ class ContentMigrationService extends Component
                                     'siteId' => $element->siteId,
                                     'text' => $lostText,
                                 ]);
-                                $this->recordSkipped($result, $options, $fieldAudit->handle, $fieldAudit->uid, $element, 'Text without a destination in an old revision.');
+                            }
+
+                            if ($lostText !== null || $this->isEmptyHyperValue($value)) {
+                                if (!$this->isClearedAfterCopy($element, $fieldAudit, $targetField)) {
+                                    $this->recordSkipped(
+                                        $result,
+                                        $options,
+                                        $fieldAudit->handle,
+                                        $fieldAudit->uid,
+                                        $element,
+                                        $lostText !== null ? 'Text without a destination in an old revision.' : 'Empty value.',
+                                    );
+                                } elseif ($fieldAudit->sourceKind === 'typed-link') {
+                                    // A real run reports this when it reads the field back.
+                                    if (!empty($options['dryRun'])) {
+                                        $this->recordWarning($result, $options, $fieldAudit->handle, $fieldAudit->uid, $element, [self::CLEARED_WARNING], []);
+                                    }
+                                } else {
+                                    if (empty($options['dryRun'])) {
+                                        $element->setFieldValue($fieldMapping->targetHandle, null);
+                                        if (!$elements->saveElement($element, false, false, false)) {
+                                            throw new \RuntimeException('saveElement() returned false.');
+                                        }
+                                    }
+                                    $result->addMigrated([
+                                        'field' => $fieldAudit->handle,
+                                        'elementId' => $element->id,
+                                        'siteId' => $element->siteId,
+                                        'mode' => empty($options['dryRun']) ? 'cleared' : 'dry-run',
+                                        'payload' => null,
+                                        'warnings' => [],
+                                    ]);
+                                }
                                 continue;
                             }
 
@@ -173,7 +203,7 @@ class ContentMigrationService extends Component
                                 $this->recordWarning($result, $options, $fieldAudit->handle, $fieldAudit->uid, $element, $conversion['warnings'], $conversion['backup']);
                             }
 
-                            if ($this->migratedTargetIsCurrent($element, $fieldMapping->targetHandle, $conversion['payload'], $conversion['mappedAttributes'] ?? [])) {
+                            if ($this->migratedTargetIsCurrent($element, $targetField, $conversion['payload'])) {
                                 $this->recordSkipped($result, $options, $fieldAudit->handle, $fieldAudit->uid, $element, 'Already migrated.');
                                 continue;
                             }
@@ -238,7 +268,10 @@ class ContentMigrationService extends Component
                 }
             }
 
-            if (empty($options['dryRun']) && !$fieldHadErrors) {
+            if (empty($options['dryRun']) && $fieldHadErrors) {
+                // An earlier run can have marked the field as ready.
+                LinkMigrator::$plugin->getState()->markContentMigrated($fieldAudit->uid, false);
+            } elseif (empty($options['dryRun'])) {
                 $reconciliation = $this->reconcileField($fieldAudit, $fieldMapping);
                 foreach ($reconciliation['unverified'] as $item) {
                     $fieldHadWarnings = true;
@@ -280,11 +313,18 @@ class ContentMigrationService extends Component
                     }
 
                     $value = $this->getStoredFieldValue($element, $fieldAudit, $fieldContext);
-                    if (
-                        $this->isNativeLinkValue($value) ||
-                        $this->isEmptyHyperValue($value) ||
-                        $this->textLostInRevision($value, $element) !== null
-                    ) {
+                    if ($this->isNativeLinkValue($value)) {
+                        continue;
+                    }
+                    if ($this->isEmptyHyperValue($value) || $this->textLostInRevision($value, $element) !== null) {
+                        if ($targetField instanceof \craft\fields\Link && $this->isClearedAfterCopy($element, $fieldAudit, $targetField)) {
+                            $unverified[] = [
+                                'field' => $fieldAudit->handle,
+                                'elementId' => $element->id,
+                                'siteId' => $element->siteId,
+                                'warnings' => [self::CLEARED_WARNING],
+                            ];
+                        }
                         continue;
                     }
 
@@ -304,7 +344,7 @@ class ContentMigrationService extends Component
                         $conversion['status'] !== 'ok' ||
                         $conversion['warnings'] !== [] ||
                         !$this->elementSupportsField($element, $fieldMapping->targetHandle, $layoutIds) ||
-                        !$this->migratedTargetIsCurrent($element, $fieldMapping->targetHandle, $conversion['payload'], $conversion['mappedAttributes'] ?? [])
+                        !$this->migratedTargetIsCurrent($element, $targetField, $conversion['payload'])
                     ) {
                         $unverified[] = [
                             'field' => $fieldAudit->handle,
@@ -426,21 +466,47 @@ class ContentMigrationService extends Component
     }
 
     /**
-     * @param string[] $mappedAttributes Payload keys that hold custom attributes of the Hyper link
+     * Whether the native field was filled by an earlier copy, and the source link was cleared since.
+     * A native link that differs from what was copied is left alone: someone entered it by hand.
      */
-    private function migratedTargetIsCurrent(ElementInterface $element, string $targetHandle, array $expectedPayload, array $mappedAttributes = []): bool
+    private function isClearedAfterCopy(ElementInterface $element, FieldAudit $fieldAudit, \craft\fields\Link $targetField): bool
     {
-        $stored = $this->readNativePayload($element, $targetHandle);
-        // Versions up to 1.5.0 dropped these Hyper attributes; a value without them is not done yet.
-        foreach (['title', 'ariaLabel'] as $attribute) {
-            if (!empty($expectedPayload[$attribute]) && is_array($stored) && empty($stored[$attribute])) {
-                return false;
-            }
+        if (empty($this->readNativePayload($element, $targetField->handle))) {
+            return false;
         }
 
-        // Earlier versions dropped custom attributes, but could store the value that one replaces or adds to.
-        foreach ($mappedAttributes as $attribute) {
-            if (is_array($stored) && ($stored[$attribute] ?? null) !== $expectedPayload[$attribute]) {
+        // Typed Link also gives an empty value for some links that still exist, so its copies are only
+        // reported, and a revision cannot be edited to solve that.
+        if ($fieldAudit->sourceKind === 'typed-link' && $this->rootElement($element)->getIsRevision()) {
+            return false;
+        }
+
+        $copied = $this->lastCopiedValue($element, $fieldAudit);
+        if ($copied === null) {
+            return false;
+        }
+
+        $conversion = $this->convertSourceValue($fieldAudit, $copied, $element->siteId);
+        if ($conversion['status'] === 'ok') {
+            $conversion = $this->validateTargetPayload($conversion, $targetField, $fieldAudit->sourceKind);
+        }
+
+        return $conversion['status'] === 'ok' && $this->migratedTargetIsCurrent($element, $targetField, $conversion['payload']);
+    }
+
+    protected function lastCopiedValue(ElementInterface $element, FieldAudit $fieldAudit): ?array
+    {
+        return LinkMigrator::$plugin->getState()->copiedSourceValue($fieldAudit->uid, $element);
+    }
+
+    private function migratedTargetIsCurrent(ElementInterface $element, \craft\fields\Link $targetField, array $expectedPayload): bool
+    {
+        $stored = $this->readNativePayload($element, $targetField->handle);
+
+        // Let the field itself say what it would store: it leaves out what its settings do not allow.
+        $storable = $targetField->serializeValue($targetField->normalizeValue($expectedPayload, null), null);
+        foreach (['label', 'urlSuffix', 'target', 'title', 'class', 'id', 'rel', 'ariaLabel', 'download', 'filename'] as $attribute) {
+            if (is_array($stored) && (($stored[$attribute] ?? null) ?: null) !== (($storable[$attribute] ?? null) ?: null)) {
                 return false;
             }
         }
@@ -1132,7 +1198,6 @@ class ContentMigrationService extends Component
             if (empty($payload['download'])) {
                 unset($payload['filename']);
             }
-            $conversion['mappedAttributes'] = array_keys(array_intersect_key($customPayload, $payload));
         }
 
         if ($sourceKind === 'typed-link') {

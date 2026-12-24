@@ -20,7 +20,7 @@ final class PlanServiceTest extends TestCase
             'isSupported' => true,
             'isMapped' => false,
             'isPlaced' => false,
-            'isContentCopied' => false,
+            'isContentVerified' => false,
             'canChangeFields' => true,
         ]));
     }
@@ -39,8 +39,9 @@ final class PlanServiceTest extends TestCase
             'copied and verified' => [FieldPlan::STEP_FINALIZE, ['phase' => FieldMapping::PHASE_READY_TO_FINALIZE] + $prepared],
             'source field is back after the switch' => [FieldPlan::STEP_CONTENT, ['phase' => FieldMapping::PHASE_FINALIZED] + $prepared],
             'unsupported' => [FieldPlan::STEP_UNSUPPORTED, ['isSupported' => false]],
-            'switched over' => [FieldPlan::STEP_DONE, ['isInUse' => false, 'isContentCopied' => true] + $prepared],
+            'switched over' => [FieldPlan::STEP_DONE, ['isInUse' => false, 'isContentVerified' => true] + $prepared],
             'final layout was deployed before the copy' => [FieldPlan::STEP_TOO_EARLY, ['isInUse' => false, 'isPlaced' => true]],
+            'final layout was deployed with problems left' => [FieldPlan::STEP_TOO_EARLY, ['isInUse' => false, 'phase' => FieldMapping::PHASE_CONTENT_MIGRATED] + $prepared],
             'never used' => [FieldPlan::STEP_UNUSED, ['isInUse' => false]],
             'unsupported but never used' => [FieldPlan::STEP_UNUSED, ['isInUse' => false, 'isSupported' => false]],
         ];

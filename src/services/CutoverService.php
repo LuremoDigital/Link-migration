@@ -107,8 +107,10 @@ class CutoverService extends Component
     private function replaceFieldInLayouts(object $sourceField, object $targetField, bool $keepHandle): void
     {
         $layouts = LinkMigrator::$plugin->getLayouts();
+        $changed = [];
 
         foreach (Craft::$app->getFields()->findFieldUsages($sourceField) as $layout) {
+            $layout = $layouts->copy($layout);
             $sourceElement = $layouts->findElement($layout, $sourceField);
             $targetElement = $layouts->findElement($layout, $targetField);
             $isPlaced = $targetElement !== null;
@@ -141,6 +143,12 @@ class CutoverService extends Component
                 }
             }
 
+            $layouts->assertValid($layout);
+            $changed[] = $layout;
+        }
+
+        // Only save when every layout is valid, so that a field is not switched over in half of them.
+        foreach ($changed as $layout) {
             $layouts->save($layout);
         }
     }

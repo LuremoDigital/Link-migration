@@ -9,7 +9,11 @@ use craft\elements\Entry;
 use luremo\linkmigrator\console\controllers\GuideController;
 use luremo\linkmigrator\LinkMigrator;
 use luremo\linkmigrator\models\ContentMigrationResult;
+use luremo\linkmigrator\models\FieldAudit;
+use luremo\linkmigrator\models\FieldPlan;
 use luremo\linkmigrator\services\ContentMigrationService;
+use luremo\linkmigrator\services\PlanService;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 final class GuideControllerTest extends TestCase
@@ -74,7 +78,39 @@ final class GuideControllerTest extends TestCase
         self::assertStringNotContainsString('and more', $output);
     }
 
-    private function capture(string $method, ContentMigrationResult $result): string
+    #[DataProvider('downstreamSteps')]
+    public function testOnlyCallsAnEnvironmentReadyWhenEveryFieldIs(array $steps, ?string $field, string $expected): void
+    {
+        $plan = $this->createStub(PlanService::class);
+        $plan->method('canChangeFields')->willReturn(false);
+        $plugin = $this->createStub(LinkMigrator::class);
+        $plugin->method('getPlan')->willReturn($plan);
+        LinkMigrator::$plugin = $plugin;
+
+        $plans = [];
+        foreach ($steps as $handle => $step) {
+            $plans[] = new FieldPlan(['field' => new FieldAudit(['handle' => $handle]), 'step' => $step]);
+        }
+        $output = $this->capture('otherEnvironments', null, ['plans' => $plans, 'field' => $field]);
+
+        self::assertStringContainsString($expected, $output);
+        self::assertSame($expected === 'This environment is ready.', str_contains($output, 'This environment is ready.'));
+    }
+
+    public static function downstreamSteps(): array
+    {
+        return [
+            'every field' => [['cta' => FieldPlan::STEP_FINALIZE], null, 'This environment is ready.'],
+            'one field has a problem' => [
+                ['cta' => FieldPlan::STEP_FINALIZE, 'more' => FieldPlan::STEP_CONTENT],
+                null,
+                'not ready yet. Ready: cta. Not ready: more.',
+            ],
+            'only looked at one field' => [['cta' => FieldPlan::STEP_FINALIZE], 'cta', 'cta is ready in this environment.'],
+        ];
+    }
+
+    private function capture(string $method, ?ContentMigrationResult $result, array $properties = []): string
     {
         $controller = new class extends GuideController {
             public string $output = '';
@@ -89,7 +125,10 @@ final class GuideControllerTest extends TestCase
                 return strlen($string);
             }
         };
-        (new \ReflectionMethod(GuideController::class, $method))->invoke($controller, $result);
+        foreach ($properties as $name => $value) {
+            (new \ReflectionProperty(GuideController::class, $name))->setValue($controller, $value);
+        }
+        (new \ReflectionMethod(GuideController::class, $method))->invoke($controller, ...array_filter([$result]));
 
         return $controller->output;
     }

@@ -96,6 +96,28 @@ class StateService extends Component
         $this->saveRecord($action, $fieldHandle, $sourceFieldUid, $element, 'migrated', $warnings, $backup, $backupPath);
     }
 
+    /**
+     * The source value that was last copied for this element. A draft or revision can hold the copy
+     * of the element it was made from.
+     */
+    public function copiedSourceValue(string $sourceFieldUid, ElementInterface $element): ?array
+    {
+        $records = MigrationRecord::find()
+            ->where([
+                'action' => 'content',
+                'sourceFieldUid' => $sourceFieldUid,
+                'ownerId' => array_unique([(int)$element->id, (int)$element->getCanonicalId()]),
+                'siteId' => $element->siteId,
+                'status' => 'migrated',
+            ])
+            ->indexBy('ownerId')
+            ->all();
+        $record = $records[$element->id] ?? $records[$element->getCanonicalId()] ?? null;
+        $value = $record?->backupJson ? json_decode($record->backupJson, true) : null;
+
+        return is_array($value) ? $value : null;
+    }
+
     public function markSkipped(string $action, string $fieldHandle, string $sourceFieldUid, ElementInterface $element, string $reason): void
     {
         $this->saveRecord($action, $fieldHandle, $sourceFieldUid, $element, 'skipped', [$reason], [], null);

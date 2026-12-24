@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace luremo\linkmigrator\tests;
 
+use Craft;
 use craft\base\ElementInterface;
 use craft\fields\Link;
 use luremo\linkmigrator\models\FieldAudit;
@@ -18,6 +19,18 @@ final class LegacyTargetLinkFieldFixture extends Link
 
 final class ContentMigrationServiceTest extends TestCase
 {
+    private mixed $previousApp;
+
+    protected function setUp(): void
+    {
+        $this->previousApp = Craft::$app;
+    }
+
+    protected function tearDown(): void
+    {
+        Craft::$app = $this->previousApp;
+    }
+
     public function testHyperUrlArrayIsNotEmpty(): void
     {
         $method = new \ReflectionMethod(ContentMigrationService::class, 'isEmptyHyperValue');
@@ -224,29 +237,113 @@ final class ContentMigrationServiceTest extends TestCase
             self::assertSame($isCurrent, $method->invoke(
                 new ContentMigrationService(),
                 $element,
-                'ctaNative',
+                $this->nativeField(),
                 $conversion['payload'],
-                $conversion['mappedAttributes'] ?? [],
             ));
         }
     }
 
-    public function testNativeValueWithoutTheHyperTitleIsNotCurrent(): void
+    public function testNativeValueIsOnlyCurrentWhenEveryAttributeMatches(): void
     {
         $method = new \ReflectionMethod(ContentMigrationService::class, 'migratedTargetIsCurrent');
-        $expected = ['type' => 'url', 'value' => 'https://example.test', 'title' => 'Title text'];
+        $link = ['type' => 'url', 'value' => 'https://example.test'];
+        $expected = $link + ['label' => 'New text', 'target' => '_blank', 'title' => 'Title text', 'urlSuffix' => 'a=1'];
+        $stored = ['urlSuffix' => '?a=1'] + $expected;
 
-        foreach ([[], ['title' => 'Title text'], ['title' => 'Changed by an editor']] as $attributes) {
-            $element = $this->createStub(ElementInterface::class);
-            $element->method('getSerializedFieldValues')->willReturn([
-                'ctaNative' => ['type' => 'url', 'value' => 'https://example.test', ...$attributes],
-            ]);
-
-            self::assertSame(
-                $attributes !== [],
-                $method->invoke(new ContentMigrationService(), $element, 'ctaNative', $expected),
-            );
+        foreach ([
+            'same' => [true, $stored],
+            'other text' => [false, ['label' => 'Old text'] + $stored],
+            'other title' => [false, ['title' => 'Old title'] + $stored],
+            'no new tab yet' => [false, array_diff_key($stored, ['target' => true])],
+            'attribute that the source no longer has' => [false, $stored + ['class' => 'button']],
+        ] as $name => [$isCurrent, $value]) {
+            self::assertSame($isCurrent, $method->invoke(
+                new ContentMigrationService(),
+                $this->elementWithNativeValue($value),
+                $this->nativeField(),
+                $expected,
+            ), $name);
         }
+
+        // The field does not store a title, so its absence is not a difference.
+        self::assertTrue($method->invoke(
+            new ContentMigrationService(),
+            $this->elementWithNativeValue($link),
+            $this->nativeField(['advancedFields' => []]),
+            $link + ['title' => 'Title text'],
+        ));
+    }
+
+    #[DataProvider('clearedLinks')]
+    public function testFindsLinksThatWereClearedAfterTheCopy(bool $isCleared, ?array $native, ?array $copied, string $sourceKind = 'hyper', bool $isRevision = false): void
+    {
+        $service = new class($copied) extends ContentMigrationService {
+            public function __construct(private readonly ?array $copied)
+            {
+                parent::__construct();
+            }
+
+            protected function lastCopiedValue(ElementInterface $element, FieldAudit $fieldAudit): ?array
+            {
+                return $this->copied;
+            }
+        };
+
+        self::assertSame($isCleared, (new \ReflectionMethod(ContentMigrationService::class, 'isClearedAfterCopy'))->invoke(
+            $service,
+            $this->elementWithNativeValue($native, $isRevision),
+            new FieldAudit(['sourceKind' => $sourceKind]),
+            $this->nativeField(),
+        ));
+    }
+
+    public static function clearedLinks(): array
+    {
+        $native = ['type' => 'url', 'value' => 'https://example.test', 'label' => 'Go'];
+        $hyper = ['type' => 'url', 'linkValue' => 'https://example.test', 'linkText' => 'Go'];
+        $typed = ['type' => 'url', 'linkedUrl' => 'https://example.test', 'payload' => ['customText' => 'Go']];
+
+        return [
+            'the copy is still there' => [true, $native, $hyper],
+            'the native field is empty' => [false, null, $hyper],
+            'never copied' => [false, $native, null],
+            'the native link was changed by hand' => [false, ['label' => 'By hand'] + $native, $hyper],
+            'in a revision' => [true, $native, $hyper, 'hyper', true],
+            'Typed Link' => [true, $native, $typed, 'typed-link'],
+            'Typed Link in a revision' => [false, $native, $typed, 'typed-link', true],
+        ];
+    }
+
+    private function nativeField(array $config = []): Link
+    {
+        // Craft asks for the plugin of each link type class when a Link field reads a value.
+        Craft::$app = new class {
+            public function getPlugins(): self
+            {
+                return $this;
+            }
+
+            public function getPluginHandleByClass(): ?string
+            {
+                return null;
+            }
+        };
+
+        return new Link($config + [
+            'handle' => 'ctaNative',
+            'types' => ['url', 'entry'],
+            'showLabelField' => true,
+            'advancedFields' => ['target', 'urlSuffix', 'title', 'class', 'id', 'rel', 'ariaLabel', 'download'],
+        ]);
+    }
+
+    private function elementWithNativeValue(?array $value, bool $isRevision = false): ElementInterface
+    {
+        $element = $this->createStub(\craft\elements\Entry::class);
+        $element->method('getSerializedFieldValues')->willReturn(['ctaNative' => $value]);
+        $element->method('getIsRevision')->willReturn($isRevision);
+        $element->siteId = 1;
+        return $element;
     }
 
     public function testElementLinksKeepTheirSite(): void
@@ -340,7 +437,7 @@ final class ContentMigrationServiceTest extends TestCase
             $element = $this->createStub(ElementInterface::class);
             $element->method('getSerializedFieldValues')->willReturn(['ctaNative' => ['type' => 'entry', 'value' => $stored]]);
 
-            self::assertSame($isCurrent, $method->invoke(new ContentMigrationService(), $element, 'ctaNative', [
+            self::assertSame($isCurrent, $method->invoke(new ContentMigrationService(), $element, $this->nativeField(), [
                 'type' => 'entry',
                 'value' => '{entry:15@2:url}',
             ]), $stored);
