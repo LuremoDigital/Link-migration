@@ -1,7 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 794 794" role="img" aria-label="Link Migrator icon">
-  <rect width="794" height="794" rx="125" fill="#F9EBDE"/>
-  <g fill="none" stroke="#815854" stroke-linecap="round" stroke-linejoin="round" stroke-width="42">
-    <path d="M447 236H297V173L184 286l113 113v-63h150"/>
-    <path d="M347 558h150v63l113-113-113-113v63H347"/>
+  <rect width="794" height="794" rx="125" fill="#131311"/>
+  <g fill="none" stroke="#C6F24E" stroke-width="72">
+    <path d="M335 237H252a160 160 0 0 0 0 320h83"/>
+    <path d="M459 237h83a160 160 0 0 1 0 320h-83"/>
   </g>
+  <path fill="#C6F24E" d="M252 361h165v-76l124 112-124 112v-76h-165Z"/>
 </svg>

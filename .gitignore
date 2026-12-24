@@ -12,3 +12,4 @@ TODOS.md
 docs/*
 !docs/adr/
 !docs/REFERENCE.md
+!docs/plugin-store/

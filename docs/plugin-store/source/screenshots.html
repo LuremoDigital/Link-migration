@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<!-- Source of ../screenshots/*.png. Needs the fonts Space Grotesk and IBM Plex Mono.
+     Render each section at 2200×1552. The terminal text (shortened) and the form images come from a real run. -->
+<html lang="en">
+<meta charset="utf-8">
+<title>Link Migrator: Plugin Store images</title>
+<style>
+  :root { --ink:#131311; --deep:#0e0e0c; --lime:#c6f24e; --bone:#f2f1ec; --muted:#b8b7af; --dim:#8a8a82; --line:rgb(242 241 236 / 12%); }
+  * { box-sizing:border-box; margin:0; }
+  body { background:#000; }
+  section { position:relative; width:2200px; height:1552px; overflow:hidden; padding:120px 120px 0; color:var(--bone);
+    background:radial-gradient(circle at 1.5px 1.5px, rgb(242 241 236 / 9%) 1.5px, transparent 2px) 0 0 / 44px 44px, var(--ink);
+    font-family:"Space Grotesk",sans-serif; }
+  h2 { font-size:178px; line-height:.96; letter-spacing:-.035em; font-weight:700; text-transform:uppercase; }
+  h2 em { font-style:normal; color:var(--lime); }
+  p.sub { margin-top:40px; font-size:56px; line-height:1.35; color:var(--muted); letter-spacing:-.01em; }
+  .mark { position:absolute; right:120px; top:120px; width:190px; }
+  .term { position:absolute; left:120px; right:120px; bottom:-40px; padding:64px 72px 104px; border-radius:40px 40px 0 0; background:var(--deep); border:2px solid var(--line);
+    font:400 41px/1.62 "IBM Plex Mono",monospace; color:var(--muted); white-space:pre-wrap; }
+  [id="1-guide"] .term, [id="4-templates"] .term { font-size:44px; }
+  [id="3-verified"] .term { font-size:48px; }
+  .term b { font-weight:500; color:var(--bone); }
+  .term i { font-style:normal; color:var(--lime); }
+  .term u { text-decoration:none; color:var(--dim); }
+  .form { position:absolute; background:#fff; border-radius:40px; overflow:hidden; }
+  .form img { display:block; width:100%; }
+  .code { font:400 46px/1.6 "IBM Plex Mono",monospace; color:var(--muted); white-space:pre; }
+  .code i { font-style:normal; color:var(--lime); }
+</style>
+
+<section id="1-guide">
+  <img class="mark" src="../../../src/icon.svg" alt="">
+  <h2>Move to Craft’s<br>own <em>Link field</em></h2>
+  <p class="sub">One command guides you through the whole migration.</p>
+  <div class="term"><u>$</u> <i>php craft link-migrator</i>
+
+<b>1 of 5  Check</b>
+  ctaLink (Hyper): needs a native field
+  moreLink (Hyper): needs a native field
+
+<b>2 of 5  Add the native fields</b>
+  ctaLink  →  ctaLinkNative
+  moreLink  →  moreLinkNative
+
+<b>Add these fields now?</b> (yes|no) [no]: <i>yes</i></div>
+</section>
+
+<section id="2-side-by-side">
+  <h2 style="width:800px;font-size:150px">Old and new, <em>side by side</em></h2>
+  <p class="sub" style="width:700px">Your links are copied into the new field. The old field stays as it was.</p>
+  <div class="form" style="left:960px;top:200px;width:1500px;padding:52px 0 44px 28px"><img src="img/both-fields.png" alt=""></div>
+</section>
+
+<section id="3-verified">
+  <h2>Every link is<br><em>read back</em></h2>
+  <p class="sub">On all your sites, in drafts and in revisions.</p>
+  <div class="term"><b>3 of 5  Copy the content</b>
+36 links to copy, counting every site, draft and revision.
+The source values are not changed.
+
+<b>Copy and check the content now?</b> (yes|no) [no]: <i>yes</i>
+<b>Make a database backup first?</b> (yes|no) [yes]: <i>yes</i>
+
+<i>✓ 46 links copied. 10 of them are in revisions that Craft
+  made while saving. Every link was read back and matches
+  its source.</i></div>
+</section>
+
+<section id="4-templates">
+  <h2>Shows which<br><em>lines to change</em></h2>
+  <p class="sub">It scans your Twig and PHP for code that needs an edit.</p>
+  <div class="term"><b>4 of 5  Check your templates</b>
+These lines use something that a native link does not have:
+
+<i>templates/_entry.twig:11</i>
+  &lt;a href="{{ entry.moreLink.url }}"&gt;{{ entry.moreLink.<b>text</b> }}&lt;/a&gt;
+  → `.text` becomes <i>.label</i>
+
+<i>templates/_entry.twig:18</i>
+  &lt;a href="{{ block.ctaLink.url }}"&gt;{{ block.ctaLink.<b>text</b> }}&lt;/a&gt;
+  → `.text` becomes <i>.label</i></div>
+</section>
+
+<section id="5-same-handle">
+  <h2 style="width:850px;font-size:150px">New field, <em>same handle</em></h2>
+  <p class="sub" style="width:760px">After the switch, your templates keep using the handles they know.</p>
+  <div class="code" style="position:absolute;left:120px;bottom:120px">{{ entry.<i>ctaLink</i>.url }}
+{{ entry.<i>ctaLink</i>.label }}</div>
+  <div class="form" style="left:1030px;top:240px;width:1500px;padding:52px 0 44px 28px"><img src="img/after-switch.png" alt=""></div>
+</section>
+</html>
