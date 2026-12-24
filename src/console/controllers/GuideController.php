@@ -176,6 +176,7 @@ class GuideController extends Controller
         $this->line($preview->migratedCount > 0
             ? sprintf('%s to copy, counting every site, draft and revision. The source values are not changed.', $this->count($preview->migratedCount, 'link'))
             : 'There is nothing left to copy, but the content has not been checked yet.');
+        $this->showDeadLinks($preview);
         $this->showProblems($preview);
 
         if (!$this->confirmWrite('Copy and check the content now?')) {
@@ -278,7 +279,7 @@ class GuideController extends Controller
                 implode(', ', array_map(static fn(FieldPlan $plan) => $plan->targetHandle, $renamed)),
             ));
         }
-        $this->line('An empty native link is `null`. Where a link can be empty, use `{% if entry.myLink %}` around it or `entry.myLink.url ?? null`.');
+        $this->line('An empty native link is `null`. Where a link can be empty, use `{% if entry.myLink.url ?? null %}` around it.');
 
         if ($changes === []) {
             $this->success('No other template code needs a change, as far as the scan can tell.');
@@ -532,6 +533,35 @@ class GuideController extends Controller
             $this->line("\n  A revision cannot be edited. If you do not need the old revisions, `php craft utils/prune-revisions` removes them.");
         }
         $this->line('');
+    }
+
+    private function showDeadLinks(ContentMigrationResult $result): void
+    {
+        if ($result->deadLinkCount === 0) {
+            return;
+        }
+
+        $this->line(sprintf(
+            "\n%s to something that was deleted, or that is not in that site. This does not hold up the migration: the text is copied, and the link goes nowhere, just like now.",
+            $result->deadLinkCount === 1 ? '1 link leads' : "{$result->deadLinkCount} links lead",
+        ));
+
+        $places = [];
+        foreach ($result->deadLinks as $item) {
+            $element = Craft::$app->getElements()->getElementById((int)$item['elementId'], null, $item['siteId']);
+            if ($element !== null && !$this->rootElement($element)->getIsRevision()) {
+                $places[] = "{$item['field']}: {$this->describe($element)}";
+            }
+        }
+        if ($places !== []) {
+            $this->line('To repair them, now or later:');
+        }
+        foreach (array_slice($places, 0, self::EXAMPLE_LIMIT) as $place) {
+            $this->line("    $place");
+        }
+        if (count($places) > self::EXAMPLE_LIMIT) {
+            $this->line(sprintf('    and %d more, see the report', count($places) - self::EXAMPLE_LIMIT));
+        }
     }
 
     private function describe(ElementInterface $element): string

@@ -125,6 +125,14 @@ class ContentMigrationService extends Component
                                 continue;
                             }
 
+                            if ($conversion['isDead']) {
+                                $result->addDeadLink([
+                                    'field' => $fieldAudit->handle,
+                                    'elementId' => $element->id,
+                                    'siteId' => $element->siteId,
+                                ]);
+                            }
+
                             if ($this->migratedTargetIsCurrent($element, $fieldMapping->targetHandle, $conversion['payload'])) {
                                 $this->recordSkipped($result, $options, $fieldAudit->handle, $fieldAudit->uid, $element, 'Already migrated.');
                                 continue;
@@ -398,9 +406,37 @@ class ContentMigrationService extends Component
      * The value Craft stores for a link to an element. An ID alone would become a link to the
      * element in the current site, which is the primary site for every console command.
      */
-    private function elementReference(string $type, ElementInterface $element): string
+    private function elementReference(string $type, int $elementId, int $siteId): string
     {
-        return sprintf('{%s:%d@%d:url}', $type, $element->id, $element->siteId);
+        return sprintf('{%s:%d@%d:url}', $type, $elementId, $siteId);
+    }
+
+    /**
+     * The value for a link whose element is gone. A native link keeps its label and has no URL then,
+     * just like the source link, so nothing is lost by copying it.
+     */
+    private function deadElementReference(string $type, mixed $elementId, mixed $siteId): ?string
+    {
+        $elementId = is_array($elementId) && count($elementId) === 1 ? reset($elementId) : $elementId;
+        if (!is_numeric($elementId) || (int)$elementId <= 0 || !is_numeric($siteId)) {
+            return null;
+        }
+
+        // Hyper 3 finds the published element for a link to its draft. A native link does not.
+        if ($this->isDerivative((int)$elementId)) {
+            return null;
+        }
+
+        return $this->elementReference($type, (int)$elementId, (int)$siteId);
+    }
+
+    protected function isDerivative(int $elementId): bool
+    {
+        return (new Query())
+            ->from(['{{%elements}}'])
+            ->where(['id' => $elementId])
+            ->andWhere(['not', ['canonicalId' => null]])
+            ->exists();
     }
 
     private function referencedSiteId(mixed $value): ?int
@@ -746,6 +782,7 @@ class ContentMigrationService extends Component
     {
         $backup = $this->backupPayload($value);
         $warnings = [];
+        $isDead = false;
 
         $type = $this->normalizeType(
             $this->readHyperProperty($value, ['type', 'linkType', 'handle'])
@@ -814,15 +851,17 @@ class ContentMigrationService extends Component
         }
 
         if (in_array($type, ['entry', 'asset', 'category'], true)) {
-            if (!$element) {
+            $isDead = !$element;
+            $linkValue = $element
+                ? $this->elementReference($nativeType, (int)$element->id, (int)$element->siteId)
+                : $this->deadElementReference($nativeType, $linkValue, $linkedSiteId);
+            if ($linkValue === null) {
                 return [
                     'status' => 'unsupported',
                     'warnings' => ['Linked element is missing or invalid.'],
                     'backup' => $backup,
                 ];
             }
-
-            $linkValue = $this->elementReference($nativeType, $element);
         }
 
         $payload = array_filter([
@@ -848,6 +887,7 @@ class ContentMigrationService extends Component
                 'target' => $target ? '_blank' : null,
             ],
             'warnings' => $warnings,
+            'isDead' => $isDead,
             'backup' => $backup,
         ];
     }
@@ -1003,6 +1043,7 @@ class ContentMigrationService extends Component
     {
         $backup = $this->backupPayload($value);
         $warnings = [];
+        $isDead = false;
         $payload = $this->readTypedLinkProperty($value, 'payload');
         if (is_string($payload)) {
             $decoded = $this->decodeSerializedJson($payload);
@@ -1035,15 +1076,17 @@ class ContentMigrationService extends Component
         }
 
         if (in_array($nativeType, ['asset', 'category', 'entry'], true)) {
-            if (!$element) {
+            $isDead = !$element;
+            $linkValue = $element
+                ? $this->elementReference($nativeType, (int)$element->id, (int)$element->siteId)
+                : $this->deadElementReference($nativeType, $linkedId, $linkedSiteId);
+            if ($linkValue === null) {
                 return [
                     'status' => 'unsupported',
                     'warnings' => ['Linked element is missing or invalid.'],
                     'backup' => $backup,
                 ];
             }
-
-            $linkValue = $this->elementReference($nativeType, $element);
         } elseif (!is_string($linkValue) || trim($linkValue) === '') {
             return [
                 'status' => 'unsupported',
@@ -1075,6 +1118,7 @@ class ContentMigrationService extends Component
                 'target' => $advanced['target'],
             ],
             'warnings' => $warnings,
+            'isDead' => $isDead,
             'backup' => $backup,
         ];
     }
@@ -1145,10 +1189,11 @@ class ContentMigrationService extends Component
             default => null,
         };
 
-        if (!$elementId) {
-            return null;
-        }
+        return $elementId ? $this->findLinkedElement($type, $elementId, $siteId) : null;
+    }
 
+    protected function findLinkedElement(string $type, int $elementId, mixed $siteId): ?ElementInterface
+    {
         $elementClass = match ($type) {
             'asset' => Asset::class,
             'category' => Category::class,

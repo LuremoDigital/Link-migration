@@ -35,6 +35,10 @@ Said of a link whose native value was read back and matches its source value.
 A source value that cannot be copied, or can only be copied in part. It keeps its field from being switched over.
 _Avoid_: Warning, mismatch
 
+**Dead link**:
+A link to an element that was deleted, or that is not in the site it points to. It is copied and verified like any other link, and keeps its text.
+_Avoid_: Problem, broken link
+
 **Mismatch**:
 A line of template or PHP code that uses something a native link does not have.
 _Avoid_: Problem

@@ -13,11 +13,14 @@ class ContentMigrationResult extends Model
     public array $warnings = [];
     public array $errors = [];
     public array $backups = [];
+    /** Links to an element that no longer exists. They are copied like any other link. */
+    public array $deadLinks = [];
     public int $migratedCount = 0;
     public int $skippedCount = 0;
     public int $warningCount = 0;
     public int $errorCount = 0;
     public int $backupCount = 0;
+    public int $deadLinkCount = 0;
 
     public function addMigrated(array $item): void
     {
@@ -47,6 +50,12 @@ class ContentMigrationResult extends Model
     {
         $this->backupCount++;
         $this->pushSample($this->backups, $path);
+    }
+
+    public function addDeadLink(array $item): void
+    {
+        $this->deadLinkCount++;
+        $this->pushSample($this->deadLinks, $item);
     }
 
     public function detailLimit(): int

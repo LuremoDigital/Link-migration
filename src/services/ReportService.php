@@ -118,6 +118,7 @@ class ReportService extends Component
                 'warnings' => $result->warningCount,
                 'errors' => $result->errorCount,
                 'backups' => $result->backupCount,
+                'deadLinks' => $result->deadLinkCount,
             ],
             'detailLimit' => $result->detailLimit(),
             'truncatedDetails' => [
@@ -126,12 +127,14 @@ class ReportService extends Component
                 'warnings' => max(0, $result->warningCount - count($result->warnings)),
                 'errors' => max(0, $result->errorCount - count($result->errors)),
                 'backups' => max(0, $result->backupCount - count($result->backups)),
+                'deadLinks' => max(0, $result->deadLinkCount - count($result->deadLinks)),
             ],
             'migrated' => $result->migrated,
             'skipped' => $result->skipped,
             'warnings' => $result->warnings,
             'errors' => $result->errors,
             'backups' => $result->backups,
+            'deadLinks' => $result->deadLinks,
         ];
 
         $this->persist($report, $payload);
