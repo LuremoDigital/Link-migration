@@ -36,8 +36,14 @@ final class TypedLinkFieldFixture
 final class TypedLinkFixture extends \yii\base\Model
 {
     public ?int $linkedId = null;
+    public ?int $linkedSiteId = null;
     public ?string $customText = null;
     private object $field;
+
+    public function getSiteId(): int
+    {
+        return 2;
+    }
 
     public function getField(): object
     {
@@ -588,13 +594,13 @@ final class ContentMigrationServiceTest extends TestCase
 
     public function testReadsATypedLinkThatWouldSerializeAsEmpty(): void
     {
-        $link = new TypedLinkFixture(['linkedId' => 7, 'customText' => 'Go 🚀']);
+        $link = new TypedLinkFixture(['linkedId' => 7, 'linkedSiteId' => 1, 'customText' => 'Go 🚀']);
         $element = $this->createStub(ElementInterface::class);
         $element->method('getFieldValue')->willReturn($link);
         $element->method('getSerializedFieldValues')->willReturn(['cta' => '{"type":"entry","linkedId":null,"payload":null}']);
 
         self::assertSame(
-            ['type' => 'entry', 'linkedId' => 7, 'customText' => 'Go 🚀'],
+            ['type' => 'entry', 'linkedId' => 7, 'linkedSiteId' => 2, 'customText' => 'Go 🚀'],
             (new \ReflectionMethod(ContentMigrationService::class, 'getStoredFieldValue'))->invoke(
                 new ContentMigrationService(),
                 $element,
