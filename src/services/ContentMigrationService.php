@@ -14,6 +14,9 @@ use craft\elements\db\ElementQuery;
 use craft\events\ElementEvent;
 use craft\events\RevisionEvent;
 use craft\fields\data\LinkData;
+use craft\fields\linktypes\Email;
+use craft\fields\linktypes\Phone;
+use craft\fields\linktypes\Url;
 use craft\helpers\Html;
 use craft\services\Elements;
 use craft\services\Revisions;
@@ -989,7 +992,8 @@ class ContentMigrationService extends Component
     {
         foreach (['linkValue', 'value', 'url', 'linkedUrl', 'linkedId'] as $key) {
             $destination = $value[$key] ?? null;
-            if (is_string($destination) ? trim($destination) !== '' : !empty($destination)) {
+            // Hyper 2 stores a cleared link to an element as `[null]`.
+            if (is_string($destination) ? trim($destination) !== '' : array_filter((array)$destination) !== []) {
                 return true;
             }
         }
@@ -1185,6 +1189,19 @@ class ContentMigrationService extends Component
             ? $this->convertTypedLinkValue($value, $elementSiteId)
             : $this->convertHyperValue($value, $elementSiteId, (array)($fieldAudit->rawSettings['linkTypes'] ?? []));
 
+        // A Hyper 3 link that stores no choice follows its field. Hyper 2, which has no shared configs, does not.
+        if (
+            $fieldAudit->sourceKind === 'hyper' &&
+            $conversion['status'] === 'ok' &&
+            isset($fieldAudit->rawSettings['linkTypeConfig']) &&
+            !empty($fieldAudit->rawSettings['newWindow']) &&
+            !empty($fieldAudit->rawSettings['defaultNewWindow']) &&
+            $this->readHyperProperty($value, ['newWindow']) === null
+        ) {
+            $conversion['payload']['target'] = '_blank';
+            $conversion['summary']['target'] = '_blank';
+        }
+
         if ($fieldAudit->sourceKind === 'typed-link' && $conversion['status'] === 'ok') {
             $allowCustomText = $fieldAudit->rawSettings['allowCustomText'] ?? true;
             $defaultText = $fieldAudit->rawSettings['defaultText'] ?? '';
@@ -1230,14 +1247,14 @@ class ContentMigrationService extends Component
         }
 
         if (in_array($type, ['email', 'tel', 'url'], true)) {
-            $linkTypeClass = \craft\fields\Link::types()[$type] ?? null;
-            $linkType = $linkTypeClass ? new $linkTypeClass($targetField->typeSettings[$type] ?? []) : null;
+            // Not `Link::types()`, which is private before Craft 5.9.5.
+            $linkTypeClass = ['email' => Email::class, 'tel' => Phone::class, 'url' => Url::class][$type];
+            $linkType = new $linkTypeClass($targetField->typeSettings[$type] ?? []);
             $value = $payload['value'] ?? null;
             $error = null;
-            $normalized = is_scalar($value) && $linkType ? $linkType->normalizeValue((string)$value) : '';
+            $normalized = is_scalar($value) ? $linkType->normalizeValue((string)$value) : '';
             if (
                 !is_scalar($value) ||
-                !$linkType ||
                 !$linkType->validateValue($normalized, $error) ||
                 strlen($normalized) > $targetField->maxLength
             ) {
@@ -1284,8 +1301,11 @@ class ContentMigrationService extends Component
                 }
 
                 if (!property_exists($targetField, 'advancedFields')) {
-                    if ($attribute === 'target' && property_exists($targetField, 'showTargetField') && $targetField->showTargetField) {
-                        continue;
+                    if ($attribute === 'target' && property_exists($targetField, 'showTargetField')) {
+                        if ($targetField->showTargetField) {
+                            continue;
+                        }
+                        $conversion['warnings'][] = 'Prepared native Link field cannot store the Hyper Target. Turn on “Show the “Open in a new tab” field” in the settings of the native field and run the content migration again.';
                     }
                     // This Craft version has no place for the attribute, so a warning could never be resolved.
                     unset($payload[$attribute]);
