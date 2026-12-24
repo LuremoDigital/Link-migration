@@ -492,6 +492,12 @@ class ContentMigrationService extends Component
             return false;
         }
 
+        // Craft drops the source value when an element is saved while the source field is not in its
+        // layout, such as after a switch that was undone. The native link is then the only one left.
+        if ($fieldAudit->sourceKind === 'hyper' && !$this->hasStoredSourceValue($element, $fieldAudit)) {
+            return false;
+        }
+
         $conversion = $this->convertSourceValue($fieldAudit, $copied, $element->siteId);
         if ($conversion['status'] === 'ok') {
             $conversion = $this->validateTargetPayload($conversion, $targetField, $fieldAudit->sourceKind);
@@ -503,6 +509,31 @@ class ContentMigrationService extends Component
     protected function lastCopiedValue(ElementInterface $element, FieldAudit $fieldAudit): ?array
     {
         return LinkMigrator::$plugin->getState()->copiedSourceValue($fieldAudit->uid, $element);
+    }
+
+    /**
+     * Whether the content has the source field at all. Clearing a Hyper link stores an empty list. A new
+     * revision or draft leaves that out, so the element it was made from counts too.
+     */
+    protected function hasStoredSourceValue(ElementInterface $element, FieldAudit $fieldAudit): bool
+    {
+        $keys = array_filter([$this->resolveFieldContext($element, $fieldAudit->fieldId)['layoutElementUid'] ?? null, $fieldAudit->uid]);
+        $contents = (new Query())
+            ->select(['content'])
+            ->from(['{{%elements_sites}}'])
+            ->where([
+                'elementId' => array_unique([(int)$element->id, (int)$element->getCanonicalId()]),
+                'siteId' => $element->siteId,
+            ])
+            ->column();
+        foreach ($contents as $content) {
+            $decoded = is_string($content) ? json_decode($content, true) : null;
+            if (is_array($decoded) && array_intersect_key($decoded, array_flip($keys)) !== []) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private function migratedTargetIsCurrent(ElementInterface $element, \craft\fields\Link $targetField, array $expectedPayload): bool

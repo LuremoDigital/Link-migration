@@ -35,7 +35,7 @@
 - The warning for SMS links no longer says that Craft has no SMS link type. Craft has one since 5.7, but Link Migrator does not convert SMS links.
 - `mismatches` and the guide now name `tel` instead of `phone` as the native type for Hyper phone links.
 - `content` now copies a link again when only its text, new-tab setting or another attribute changed in the source field, and `finalize` checks these too. Before, both only compared the type and destination, so such a change was lost without a warning. Changes made by hand in the native field before the switch are replaced by the source link.
-- A Hyper link that is cleared after it was copied is now cleared in the native field as well. Before, the old link came back after the switch. For Typed Link, `content` gives a warning instead. A native link that was filled in by hand is left alone.
+- A Hyper link that is cleared after it was copied is now cleared in the native field as well. Before, the old link came back after the switch. For Typed Link, `content` gives a warning instead. A native link that was filled in by hand is left alone. So is one whose source value is gone because the entry was saved while the source field was not in its layout.
 - A Hyper text, new-tab setting, URL suffix or class that the native field cannot store now gives a warning. Before, only the title, ARIA label and custom attributes did, and the rest was dropped without one.
 - A link to a draft is now copied as a link to its published element. Before, the native link had no URL.
 - A native field is now recognized by its UID. Before, another field that got the handle of a deleted native field could be filled with links.
