@@ -40,7 +40,7 @@
 - A link to a draft is now copied as a link to its published element. Before, the native link had no URL.
 - Hyper fields are now also found while Hyper is disabled or not installed. Before, the audit found no fields then, as if everything was finished.
 - Publishing an older draft no longer puts its copied link over a newer link in the entry. Drafts only count the native link as changed when their source link was changed.
-- `content` works on Craft versions before 5.9.5 again. There, every URL, email and phone link failed with “Call to private method craft\fields\Link::types()”.
+- `content` now copies URL, email and phone links on Craft 5.5 to 5.9.4. There, every URL, email and phone link failed with “Call to private method craft\fields\Link::types()”.
 - A native field is now recognized by its UID. Before, another field that got the handle of a deleted native field could be filled with links.
 - A native field that you renamed to the handle of its deleted source field is no longer taken for a source field. Before, migrating it again replaced it with a new, empty field in the layouts.
 - When `prepare-fields` fails on a field layout, running it again continues with the same native field. Before, it added a second one, such as `ctaLinkNative2`.
