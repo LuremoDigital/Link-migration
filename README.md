@@ -192,7 +192,7 @@ Typed Link Field support applies when its plugin is installed and enabled: `url`
 | Phone | Phone (`tel`) | Full |
 | Custom or plugin type | URL when a scalar URL is available | Partial; review required |
 
-The migration also carries over label/text, target/new-tab behavior, URL suffix, title, ARIA label, class, ID, and `rel` where the installed Craft version supports them. Prepared target handles default to `<sourceHandle>Native`.
+The migration also carries over label/text, target/new-tab behavior, URL suffix, title, ARIA label, class, ID, and `rel` where the installed Craft version supports them. Hyper custom attributes named `title`, `aria-label`, `class`, `id`, `rel`, `target` (only `_blank`) or `download` move to the matching native setting; for `download`, enable **Download** under the Advanced Fields of the native field first. Prepared target handles default to `<sourceHandle>Native`.
 
 ### Unsupported or lossy cases
 
@@ -202,6 +202,7 @@ The migration also carries over label/text, target/new-tab behavior, URL suffix,
 - SMS links, because Craft's native Link field has no SMS type
 - User, site, or plugin-specific link types without a native equivalent
 - Custom fields attached to Hyper link types
+- Other custom attributes on Hyper links, such as `data-*`, and values that Craft would change, such as the class `md:flex`. The link is copied and the attributes are reported by name. They hold up `finalize` until you remove them from the Hyper link
 
 Unsupported values are skipped and reported. Custom link data is included in optional backups but is not converted into native Link data.
 
