@@ -158,7 +158,7 @@ Typed Link Field support applies when its plugin is installed and enabled: `url`
 | Phone | Phone (`tel`) | Full |
 | Custom or plugin type | URL when a scalar URL is available | Partial; review required |
 
-The migration also carries over label/text, target/new-tab behavior, URL suffix, title, class, ID, and `rel` where the installed Craft version supports them. Prepared target handles default to `<sourceHandle>Native`.
+The migration also carries over label/text, target/new-tab behavior, URL suffix, title, ARIA label, class, ID, and `rel` where the installed Craft version supports them. Prepared target handles default to `<sourceHandle>Native`.
 
 ### Unsupported or lossy cases
 

@@ -6,6 +6,8 @@
 
 - Hyper 3 fields that use a shared Link Type Config, the default for new fields, are now audited and prepared with the link types of that config instead of being refused with “Hyper field has no enabled link types”.
 - Content migration now recognizes the link type of values saved or loaded by Hyper 3. Before, URL links gave a warning that kept their field from `readyToFinalize`, and entry, asset, category, email and phone links were skipped with an “Unsupported Hyper link type” warning. If you ran `migrate/content` on Hyper 3 with an earlier version, run it again.
+- The title and ARIA label of Hyper links are no longer lost. Run `migrate/content` again to add them to fields that are not finalized yet. A native field prepared by an earlier version needs **ARIA Label** enabled under its Advanced Fields first; until then, links that have one give a warning.
+- On multi-site installs, the first `migrate/content` no longer reports “Native Link target does not match the current Hyper value” for revisions that Craft creates during the run.
 
 ## 2.0.0 - 2026-08-17
 

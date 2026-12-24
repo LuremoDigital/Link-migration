@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace luremo\linkmigrator\tests;
 
+use craft\base\ElementInterface;
 use craft\fields\Link;
 use luremo\linkmigrator\models\FieldAudit;
 use luremo\linkmigrator\services\ContentMigrationService;
@@ -77,6 +78,53 @@ final class ContentMigrationServiceTest extends TestCase
             self::assertSame(['type' => $nativeType, 'value' => $linkValue], $conversion['payload'], $handle);
             self::assertSame([], $conversion['warnings'], $handle);
             self::assertSame($value, $conversion['backup'], $handle);
+        }
+    }
+
+    public function testKeepsHyperTitleAndAriaLabel(): void
+    {
+        $conversion = $this->convertHyperUrlWithAttributes(new Link([
+            'types' => ['url'],
+            'advancedFields' => ['title', 'ariaLabel'],
+        ]));
+
+        self::assertSame([
+            'type' => 'url',
+            'value' => 'https://example.test',
+            'title' => 'Title text',
+            'ariaLabel' => 'Aria label',
+        ], $conversion['payload']);
+        self::assertSame([], $conversion['warnings']);
+    }
+
+    public function testWarnsWhenPreparedFieldDropsHyperAttributes(): void
+    {
+        $conversion = $this->convertHyperUrlWithAttributes(new Link([
+            'types' => ['url'],
+            'advancedFields' => ['title'],
+        ]));
+
+        self::assertSame('Title text', $conversion['payload']['title']);
+        self::assertArrayNotHasKey('ariaLabel', $conversion['payload']);
+        self::assertCount(1, $conversion['warnings']);
+        self::assertStringContainsString('ARIA Label', $conversion['warnings'][0]);
+    }
+
+    public function testNativeValueWithoutTheHyperTitleIsNotCurrent(): void
+    {
+        $method = new \ReflectionMethod(ContentMigrationService::class, 'migratedTargetIsCurrent');
+        $expected = ['type' => 'url', 'value' => 'https://example.test', 'title' => 'Title text'];
+
+        foreach ([[], ['title' => 'Title text'], ['title' => 'Changed by an editor']] as $attributes) {
+            $element = $this->createStub(ElementInterface::class);
+            $element->method('getSerializedFieldValues')->willReturn([
+                'ctaNative' => ['type' => 'url', 'value' => 'https://example.test', ...$attributes],
+            ]);
+
+            self::assertSame(
+                $attributes !== [],
+                $method->invoke(new ContentMigrationService(), $element, 'ctaNative', $expected),
+            );
         }
     }
 
@@ -348,5 +396,18 @@ final class ContentMigrationServiceTest extends TestCase
         };
 
         self::assertTrue($method->invoke(new ContentMigrationService(), $empty));
+    }
+
+    private function convertHyperUrlWithAttributes(Link $targetField): array
+    {
+        $service = new ContentMigrationService();
+        $conversion = (new \ReflectionMethod($service, 'convertHyperValue'))->invoke($service, [
+            'type' => 'verbb\\hyper\\links\\Url',
+            'linkValue' => 'https://example.test',
+            'linkTitle' => 'Title text',
+            'ariaLabel' => 'Aria label',
+        ]);
+
+        return (new \ReflectionMethod($service, 'validateTargetPayload'))->invoke($service, $conversion, $targetField, 'hyper');
     }
 }
