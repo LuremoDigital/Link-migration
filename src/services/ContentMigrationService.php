@@ -11,13 +11,24 @@ use craft\elements\Asset;
 use craft\elements\Category;
 use craft\elements\Entry;
 use craft\elements\db\ElementQuery;
+use craft\events\ElementEvent;
+use craft\events\RevisionEvent;
 use craft\fields\data\LinkData;
+use craft\fields\linktypes\Email;
+use craft\fields\linktypes\Phone;
+use craft\fields\linktypes\Url;
 use craft\helpers\Html;
+use craft\services\Elements;
+use craft\services\Revisions;
 use luremo\linkmigrator\LinkMigrator;
 use luremo\linkmigrator\models\AuditResult;
 use luremo\linkmigrator\models\ContentMigrationResult;
 use luremo\linkmigrator\models\FieldAudit;
 use luremo\linkmigrator\models\MappingDecision;
+use yii\base\Event;
+use yii\base\Model;
+use yii\base\ModelEvent;
+use yii\db\BaseActiveRecord;
 
 class ContentMigrationService extends Component
 {
@@ -35,20 +46,21 @@ class ContentMigrationService extends Component
         'ariaLabel' => 'ARIA Label',
         'download' => 'Download',
     ];
+    private const TYPED_LINK_FIELD = 'lenz\\linkfield\\fields\\LinkField';
+    private const TYPED_LINK_RECORD = 'lenz\\linkfield\\records\\LinkRecord';
     private array $fieldContextCache = [];
     private array $rawContentCache = [];
 
     public function migrate(AuditResult $audit, array $options): ContentMigrationResult
     {
         $result = new ContentMigrationResult();
-        $elements = Craft::$app->getElements();
         $batchSize = (int)($options['batchSize'] ?? 100);
 
         foreach ($audit->fields as $fieldAudit) {
             if (!$fieldAudit->sourcePluginAvailable) {
                 $result->recordError([
                     'field' => $fieldAudit->handle,
-                    'reason' => 'Typed Link Field must be installed and enabled so its values can be hydrated before content migration.',
+                    'reason' => ($fieldAudit->sourceKind === 'typed-link' ? 'Typed Link Field' : 'Hyper') . ' must be installed and enabled so its values can be hydrated before content migration.',
                 ]);
                 continue;
             }
@@ -95,8 +107,8 @@ class ContentMigrationService extends Component
             $fieldHadWarnings = false;
             $queries = $this->buildElementQueries($fieldAudit->containers);
             if (empty($options['dryRun'])) {
-                // Saving an entry in one site makes Craft store a revision of all its sites,
-                // including the ones this run has not reached yet. Migrate those last.
+                // The first save of an entry without revisions makes Craft store one of all its sites
+                // (before Craft 5.6, every save does), including the ones this run has not reached yet. Migrate those last.
                 $lastElementId = (int)(new Query())->from(['{{%elements}}'])->max('[[id]]');
                 array_push($queries, ...$this->buildElementQueries($fieldAudit->containers, $lastElementId));
             }
@@ -153,8 +165,7 @@ class ContentMigrationService extends Component
                                     }
                                 } else {
                                     if (empty($options['dryRun'])) {
-                                        $element->setFieldValue($fieldMapping->targetHandle, null);
-                                        if (!$elements->saveElement($element, false, false, false)) {
+                                        if (!$this->saveNativeLink($element, $runtimeFieldHandle, $targetField, null)) {
                                             throw new \RuntimeException('saveElement() returned false.');
                                         }
                                     }
@@ -232,8 +243,7 @@ class ContentMigrationService extends Component
                                 continue;
                             }
 
-                            $element->setFieldValue($fieldMapping->targetHandle, $conversion['payload']);
-                            if (!$elements->saveElement($element, false, false, false)) {
+                            if (!$this->saveNativeLink($element, $runtimeFieldHandle, $targetField, $conversion['payload'])) {
                                 throw new \RuntimeException('saveElement() returned false.');
                             }
 
@@ -476,7 +486,7 @@ class ContentMigrationService extends Component
             return false;
         }
 
-        // Typed Link also gives an empty value for some links that still exist, so its copies are only
+        // Typed Link also empties a link when its element is deleted for good, so its copies are only
         // reported, and a revision cannot be edited to solve that.
         if ($fieldAudit->sourceKind === 'typed-link' && $this->rootElement($element)->getIsRevision()) {
             return false;
@@ -484,6 +494,12 @@ class ContentMigrationService extends Component
 
         $copied = $this->lastCopiedValue($element, $fieldAudit);
         if ($copied === null) {
+            return false;
+        }
+
+        // Craft drops the source value when an element is saved while the source field is not in its
+        // layout, such as after a switch that was undone. The native link is then the only one left.
+        if ($fieldAudit->sourceKind === 'hyper' && !$this->hasStoredSourceValue($element, $fieldAudit)) {
             return false;
         }
 
@@ -498,6 +514,31 @@ class ContentMigrationService extends Component
     protected function lastCopiedValue(ElementInterface $element, FieldAudit $fieldAudit): ?array
     {
         return LinkMigrator::$plugin->getState()->copiedSourceValue($fieldAudit->uid, $element);
+    }
+
+    /**
+     * Whether the content has the source field at all. Clearing a Hyper link stores an empty list. A new
+     * revision or draft leaves that out, so the element it was made from counts too.
+     */
+    protected function hasStoredSourceValue(ElementInterface $element, FieldAudit $fieldAudit): bool
+    {
+        $keys = array_filter([$this->resolveFieldContext($element, $fieldAudit->fieldId)['layoutElementUid'] ?? null, $fieldAudit->uid]);
+        $contents = (new Query())
+            ->select(['content'])
+            ->from(['{{%elements_sites}}'])
+            ->where([
+                'elementId' => array_unique([(int)$element->id, (int)$element->getCanonicalId()]),
+                'siteId' => $element->siteId,
+            ])
+            ->column();
+        foreach ($contents as $content) {
+            $decoded = is_string($content) ? json_decode($content, true) : null;
+            if (is_array($decoded) && array_intersect_key($decoded, array_flip($keys)) !== []) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private function migratedTargetIsCurrent(ElementInterface $element, \craft\fields\Link $targetField, array $expectedPayload): bool
@@ -700,8 +741,12 @@ class ContentMigrationService extends Component
             return null;
         }
 
-        $values = $element->getSerializedFieldValues([$fieldHandle]);
-        $value = $this->unwrapStoredFieldValue($values[$fieldHandle] ?? null);
+        if ($fieldAudit->sourceKind === 'typed-link') {
+            $value = $this->readTypedLink($element->getFieldValue($fieldHandle));
+        } else {
+            $values = $element->getSerializedFieldValues([$fieldHandle]);
+            $value = $this->unwrapStoredFieldValue($values[$fieldHandle] ?? null);
+        }
 
         if (!$this->isEmptyHyperValue($value)) {
             return $value;
@@ -713,6 +758,102 @@ class ContentMigrationService extends Component
         ], static fn($key) => is_string($key) && $key !== ''));
 
         return $this->unwrapStoredFieldValue($this->getRawFieldValue($element, $rawKeys));
+    }
+
+    /**
+     * Reads the link object instead of its serialized value: Typed Link serializes a link to a deleted
+     * element as an empty one, and emoji as HTML entities.
+     */
+    private function readTypedLink(mixed $link): mixed
+    {
+        if (!$link instanceof Model || !method_exists($link, 'getLinkType')) {
+            return $link;
+        }
+
+        $value = ['type' => $link->getLinkType()->name, ...$link->getAttributes()];
+        // Typed Link ignores the stored site if the field does not allow links to other sites.
+        if (method_exists($link, 'getSiteId')) {
+            $value['linkedSiteId'] = $link->getSiteId();
+        }
+
+        return $value;
+    }
+
+    /**
+     * Craft marks a field that is saved in a draft as changed there, and publishing the draft then puts its
+     * value over that of the entry. So a draft only keeps that mark if its source link was changed too.
+     */
+    private function saveNativeLink(ElementInterface $element, string $sourceHandle, \craft\fields\Link $targetField, ?array $payload): bool
+    {
+        // Read before the save, which adds the native field.
+        $isChanged = array_intersect([$sourceHandle, $targetField->handle], $element->getModifiedFields()) !== [];
+        $element->setFieldValue($targetField->handle, $payload);
+        if (!$this->saveNativeValue($element)) {
+            return false;
+        }
+
+        // `$element->resaving` would prevent the mark, but it also makes Craft save all other fields again.
+        if (!$isChanged && $element->getIsDerivative()) {
+            Craft::$app->getDb()->createCommand()->delete('{{%changedfields}}', [
+                'elementId' => $element->id,
+                'siteId' => $element->siteId,
+                'fieldId' => $targetField->id,
+            ])->execute();
+        }
+
+        return true;
+    }
+
+    /**
+     * Saves only the native value: no new revisions, and no changes to the source values.
+     */
+    private function saveNativeValue(ElementInterface $element): bool
+    {
+        // Craft leaves native links to deleted elements out of new revisions. It only skips a revision
+        // if the element already has one. Before 5.6 it ignores this, but keeps those links.
+        $skipRevision = static function(RevisionEvent $event): void {
+            $event->handled = true;
+        };
+
+        // Typed Link writes its value whenever the owner is saved, and not always as it was: it clears
+        // links to deleted elements and links of a type that the field no longer allows, and would undo
+        // an edit made after this element was loaded.
+        $keepSourceRow = static function(ModelEvent $event): void {
+            $event->isValid = false;
+        };
+
+        // New rows, such as those of a revision, also lose links to deleted elements, unless the field
+        // is required. So act as if it is, also for nested elements that are saved along.
+        $fields = [];
+        $keepTypedLinks = static function(ElementEvent $event) use (&$fields): void {
+            foreach ($event->element->getFieldLayout()?->getCustomFields() ?? [] as $layoutField) {
+                if (!is_a($layoutField, self::TYPED_LINK_FIELD)) {
+                    continue;
+                }
+
+                $link = $event->element->getFieldValue($layoutField->handle);
+                $field = $link->getField();
+                $fields[spl_object_id($field)] ??= [$field, $field->required];
+                // Leave empty links alone, because a required field stores them differently.
+                $field->required = $fields[spl_object_id($field)][1] || array_filter($link->getAttributes()) !== [];
+            }
+        };
+
+        $elements = Craft::$app->getElements();
+        $revisions = Craft::$app->getRevisions();
+        Event::on(self::TYPED_LINK_RECORD, BaseActiveRecord::EVENT_BEFORE_UPDATE, $keepSourceRow);
+        $elements->on(Elements::EVENT_BEFORE_SAVE_ELEMENT, $keepTypedLinks);
+        $revisions->on(Revisions::EVENT_BEFORE_CREATE_REVISION, $skipRevision);
+        try {
+            return $elements->saveElement($element, false, false, false);
+        } finally {
+            Event::off(self::TYPED_LINK_RECORD, BaseActiveRecord::EVENT_BEFORE_UPDATE, $keepSourceRow);
+            $elements->off(Elements::EVENT_BEFORE_SAVE_ELEMENT, $keepTypedLinks);
+            $revisions->off(Revisions::EVENT_BEFORE_CREATE_REVISION, $skipRevision);
+            foreach ($fields as [$field, $required]) {
+                $field->required = $required;
+            }
+        }
     }
 
     private function getRawFieldValue(ElementInterface $element, array $rawKeys): mixed
@@ -905,7 +1046,8 @@ class ContentMigrationService extends Component
     {
         foreach (['linkValue', 'value', 'url', 'linkedUrl', 'linkedId'] as $key) {
             $destination = $value[$key] ?? null;
-            if (is_string($destination) ? trim($destination) !== '' : !empty($destination)) {
+            // Hyper 2 stores a cleared link to an element as `[null]`.
+            if (is_string($destination) ? trim($destination) !== '' : array_filter((array)$destination) !== []) {
                 return true;
             }
         }
@@ -1101,6 +1243,19 @@ class ContentMigrationService extends Component
             ? $this->convertTypedLinkValue($value, $elementSiteId)
             : $this->convertHyperValue($value, $elementSiteId, (array)($fieldAudit->rawSettings['linkTypes'] ?? []));
 
+        // A Hyper 3 link that stores no choice follows its field. Hyper 2, which has no shared configs, does not.
+        if (
+            $fieldAudit->sourceKind === 'hyper' &&
+            $conversion['status'] === 'ok' &&
+            isset($fieldAudit->rawSettings['linkTypeConfig']) &&
+            !empty($fieldAudit->rawSettings['newWindow']) &&
+            !empty($fieldAudit->rawSettings['defaultNewWindow']) &&
+            $this->readHyperProperty($value, ['newWindow']) === null
+        ) {
+            $conversion['payload']['target'] = '_blank';
+            $conversion['summary']['target'] = '_blank';
+        }
+
         if ($fieldAudit->sourceKind === 'typed-link' && $conversion['status'] === 'ok') {
             $allowCustomText = $fieldAudit->rawSettings['allowCustomText'] ?? true;
             $defaultText = $fieldAudit->rawSettings['defaultText'] ?? '';
@@ -1146,14 +1301,14 @@ class ContentMigrationService extends Component
         }
 
         if (in_array($type, ['email', 'tel', 'url'], true)) {
-            $linkTypeClass = \craft\fields\Link::types()[$type] ?? null;
-            $linkType = $linkTypeClass ? new $linkTypeClass($targetField->typeSettings[$type] ?? []) : null;
+            // Not `Link::types()`, which is private before Craft 5.9.5.
+            $linkTypeClass = ['email' => Email::class, 'tel' => Phone::class, 'url' => Url::class][$type];
+            $linkType = new $linkTypeClass($targetField->typeSettings[$type] ?? []);
             $value = $payload['value'] ?? null;
             $error = null;
-            $normalized = is_scalar($value) && $linkType ? $linkType->normalizeValue((string)$value) : '';
+            $normalized = is_scalar($value) ? $linkType->normalizeValue((string)$value) : '';
             if (
                 !is_scalar($value) ||
-                !$linkType ||
                 !$linkType->validateValue($normalized, $error) ||
                 strlen($normalized) > $targetField->maxLength
             ) {
@@ -1200,8 +1355,11 @@ class ContentMigrationService extends Component
                 }
 
                 if (!property_exists($targetField, 'advancedFields')) {
-                    if ($attribute === 'target' && property_exists($targetField, 'showTargetField') && $targetField->showTargetField) {
-                        continue;
+                    if ($attribute === 'target' && property_exists($targetField, 'showTargetField')) {
+                        if ($targetField->showTargetField) {
+                            continue;
+                        }
+                        $conversion['warnings'][] = 'Prepared native Link field cannot store the Hyper Target. Turn on “Show the “Open in a new tab” field” in the settings of the native field and run the content migration again.';
                     }
                     // This Craft version has no place for the attribute, so a warning could never be resolved.
                     unset($payload[$attribute]);

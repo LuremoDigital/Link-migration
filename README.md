@@ -34,7 +34,7 @@ Link Migrator is free.
 - You need Craft 5.3 or later and PHP 8.2 or later. Craft 5.6 or later is better: older versions have no place for things like a link's title, class or `rel`.
 - Keep Hyper or Typed Link Field installed and enabled until every field is switched over in every environment.
 - Back up your database and commit `config/project`. The guide also offers a database backup before it changes anything.
-- Try it on a copy of your site first. The whole migration was tested with Hyper 2.3.19 and 3.4.0. Typed Link Field has only been covered by unit tests, not by a complete migration.
+- Try it on a copy of your site first. The whole migration was tested with Hyper 2.3.19 and 3.4.0, and with Typed Link Field 3.0.0-beta.
 
 ## Install
 
@@ -116,11 +116,12 @@ URL, entry, asset, category, email and phone links move with their text and sett
 | --- | --- | --- |
 | A field that allows multiple links | The field is skipped. Craft's Link field holds one link. | Rebuild it yourself, for example as a Matrix field with a Link field in it. Or keep the source plugin installed. |
 | A field that is used more than once in the same field layout | The field is skipped. | Give each place its own field first. |
+| A field that is also used inside Hyper links or Vizy blocks | The field is skipped. | Use a field of its own there, and keep the source plugin installed. |
 | Links to users, sites or products, embeds, SMS links and link types from other plugins | They hold up their field. A field that only allows such types is skipped. A Typed Link field is skipped if it allows any of them. | Replace the link with a supported type, such as URL. In a Typed Link field, also turn off the other types in the field settings. |
 | Hyper links with custom fields | They hold up their field, even if the custom fields are empty. | Store the data somewhere else, and replace the link with one of a link type without custom fields. |
 | Hyper links with custom attributes, such as `data-track` | They hold up their field, except in old revisions. There, the attributes are missing if someone restores the revision. | Add the attributes in your template if you need them, and remove them from the link. |
 | Links with a text but no destination, such as Hyper's Passive type | They hold up their field, except in old revisions. There, the guide shows the texts, and they are missing if someone restores the revision. | Give the link a destination, or move the text to another field and clear the link. |
-| Links to something that was deleted | They are copied with their text and lead nowhere, as before. | Repair them now or later. |
+| Links to something that was deleted | They are copied with their text and lead nowhere, as before. In a Typed Link field, a link to something that was deleted for good counts as a link without a destination. | Repair them now or later. |
 
 “Holds up” means that the field cannot be switched over until you fix the link and run the guide again. Your other fields can go ahead.
 

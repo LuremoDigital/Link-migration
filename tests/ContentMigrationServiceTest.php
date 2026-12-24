@@ -6,15 +6,59 @@ namespace luremo\linkmigrator\tests;
 
 use Craft;
 use craft\base\ElementInterface;
+use craft\events\ElementEvent;
+use craft\events\RevisionEvent;
 use craft\fields\Link;
+use craft\services\Elements;
+use craft\services\Revisions;
 use luremo\linkmigrator\models\FieldAudit;
 use luremo\linkmigrator\services\ContentMigrationService;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use yii\base\Event;
+use yii\base\ModelEvent;
+use yii\db\BaseActiveRecord;
 
 final class LegacyTargetLinkFieldFixture extends Link
 {
     public bool $showTargetField = true;
+}
+
+final class TypedLinkFieldFixture
+{
+    public bool $required = false;
+
+    public function __construct(public string $handle)
+    {
+    }
+}
+
+final class TypedLinkFixture extends \yii\base\Model
+{
+    public ?int $linkedId = null;
+    public ?int $linkedSiteId = null;
+    public ?string $customText = null;
+    private object $field;
+
+    public function getSiteId(): int
+    {
+        return 2;
+    }
+
+    public function getField(): object
+    {
+        return $this->field;
+    }
+
+    public function setField(object $field): void
+    {
+        $this->field = $field;
+    }
+
+    public function getLinkType(): object
+    {
+        return (object)['name' => 'entry'];
+    }
 }
 
 final class ContentMigrationServiceTest extends TestCase
@@ -24,6 +68,18 @@ final class ContentMigrationServiceTest extends TestCase
     protected function setUp(): void
     {
         $this->previousApp = Craft::$app;
+        // Craft asks for the plugin of each link type class when a Link field reads a value.
+        Craft::$app = new class {
+            public function getPlugins(): self
+            {
+                return $this;
+            }
+
+            public function getPluginHandleByClass(): ?string
+            {
+                return null;
+            }
+        };
     }
 
     protected function tearDown(): void
@@ -92,6 +148,26 @@ final class ContentMigrationServiceTest extends TestCase
             self::assertSame(['type' => $nativeType, 'value' => $linkValue], $conversion['payload'], $handle);
             self::assertSame([], $conversion['warnings'], $handle);
             self::assertSame($value, $conversion['backup'], $handle);
+        }
+    }
+
+    public function testHyper3LinkWithoutAChoiceFollowsTheNewWindowDefaultOfItsField(): void
+    {
+        $method = new \ReflectionMethod(ContentMigrationService::class, 'convertSourceValue');
+        $link = ['linkTypeHandle' => 'url', 'linkValue' => 'https://example.test'];
+        $hyper3 = ['linkTypeConfig' => 'custom', 'newWindow' => true, 'defaultNewWindow' => true];
+
+        foreach ([
+            'default on' => ['_blank', $hyper3, $link],
+            'default off' => [null, ['defaultNewWindow' => false] + $hyper3, $link],
+            'field without the setting' => [null, ['newWindow' => false] + $hyper3, $link],
+            'turned off in the link' => [null, $hyper3, $link + ['newWindow' => false]],
+            'Hyper 2 ignores the default' => [null, array_diff_key($hyper3, ['linkTypeConfig' => true]), ['type' => 'url'] + $link],
+        ] as $name => [$target, $settings, $value]) {
+            $audit = new FieldAudit(['sourceKind' => 'hyper', 'rawSettings' => $settings]);
+            $conversion = $method->invoke(new ContentMigrationService(), $audit, $value, 1);
+
+            self::assertSame($target, $conversion['payload']['target'] ?? null, $name);
         }
     }
 
@@ -300,10 +376,10 @@ final class ContentMigrationServiceTest extends TestCase
     }
 
     #[DataProvider('clearedLinks')]
-    public function testFindsLinksThatWereClearedAfterTheCopy(bool $isCleared, ?array $native, ?array $copied, string $sourceKind = 'hyper', bool $isRevision = false): void
+    public function testFindsLinksThatWereClearedAfterTheCopy(bool $isCleared, ?array $native, ?array $copied, string $sourceKind = 'hyper', bool $isRevision = false, bool $isStored = true): void
     {
-        $service = new class($copied) extends ContentMigrationService {
-            public function __construct(private readonly ?array $copied)
+        $service = new class($copied, $isStored) extends ContentMigrationService {
+            public function __construct(private readonly ?array $copied, private readonly bool $isStored)
             {
                 parent::__construct();
             }
@@ -311,6 +387,11 @@ final class ContentMigrationServiceTest extends TestCase
             protected function lastCopiedValue(ElementInterface $element, FieldAudit $fieldAudit): ?array
             {
                 return $this->copied;
+            }
+
+            protected function hasStoredSourceValue(ElementInterface $element, FieldAudit $fieldAudit): bool
+            {
+                return $this->isStored;
             }
         };
 
@@ -334,26 +415,71 @@ final class ContentMigrationServiceTest extends TestCase
             'never copied' => [false, $native, null],
             'the native link was changed by hand' => [false, ['label' => 'By hand'] + $native, $hyper],
             'in a revision' => [true, $native, $hyper, 'hyper', true],
-            'Typed Link' => [true, $native, $typed, 'typed-link'],
+            'Craft dropped the source value' => [false, $native, $hyper, 'hyper', false, false],
+            'Typed Link' => [true, $native, $typed, 'typed-link', false, false],
             'Typed Link in a revision' => [false, $native, $typed, 'typed-link', true],
+        ];
+    }
+
+    #[DataProvider('changeMarks')]
+    public function testOnlyKeepsTheChangeMarkInDraftsThatChangedTheLink(int $marks, bool $isDerivative, array $modifiedFields): void
+    {
+        $db = new \craft\db\Connection(['dsn' => 'sqlite::memory:']);
+        $db->createCommand('CREATE TABLE changedfields (elementId INTEGER, siteId INTEGER, fieldId INTEGER)')->execute();
+        // Marks of another field, element and site.
+        $db->createCommand('INSERT INTO changedfields VALUES (5, 1, 8), (6, 1, 7), (5, 2, 7)')->execute();
+        Craft::$app = new class($db) extends \yii\base\Component {
+            public function __construct(private readonly \craft\db\Connection $db)
+            {
+                parent::__construct();
+            }
+
+            public function getDb(): \craft\db\Connection
+            {
+                return $this->db;
+            }
+
+            public function getElements(): self
+            {
+                return $this;
+            }
+
+            public function getRevisions(): self
+            {
+                return $this;
+            }
+
+            public function saveElement(ElementInterface $element): bool
+            {
+                TestCase::assertFalse($element->resaving, 'Craft would save the source value again.');
+                $this->db->createCommand('INSERT INTO changedfields VALUES (5, 1, 7)')->execute();
+
+                return true;
+            }
+        };
+        $element = $this->createMock(\craft\elements\Entry::class);
+        $element->id = 5;
+        $element->siteId = 1;
+        $element->method('getIsDerivative')->willReturn($isDerivative);
+        $element->method('getModifiedFields')->willReturn($modifiedFields);
+
+        $method = new \ReflectionMethod(ContentMigrationService::class, 'saveNativeLink');
+        self::assertTrue($method->invoke(new ContentMigrationService(), $element, 'cta', new Link(['id' => 7, 'handle' => 'ctaNative']), null));
+        self::assertSame(3 + $marks, (int)$db->createCommand('SELECT COUNT(*) FROM changedfields')->queryScalar());
+    }
+
+    public static function changeMarks(): array
+    {
+        return [
+            'draft with another change' => [0, true, ['title']],
+            'draft with a changed source link' => [1, true, ['cta']],
+            'draft with a changed native link' => [1, true, ['ctaNative']],
+            'entry' => [1, false, []],
         ];
     }
 
     private function nativeField(array $config = []): Link
     {
-        // Craft asks for the plugin of each link type class when a Link field reads a value.
-        Craft::$app = new class {
-            public function getPlugins(): self
-            {
-                return $this;
-            }
-
-            public function getPluginHandleByClass(): ?string
-            {
-                return null;
-            }
-        };
-
         return new Link($config + [
             'handle' => 'ctaNative',
             'types' => ['url', 'entry'],
@@ -507,6 +633,7 @@ final class ContentMigrationServiceTest extends TestCase
             'Hyper 3 URL link' => ['hyper', ['linkTypeHandle' => 'url', 'newWindow' => false, 'linkText' => 'Hello']],
             'Hyper 2 URL link' => ['hyper', ['type' => 'verbb\\hyper\\links\\Url', 'handle' => 'default-url', 'linkText' => 'Hello']],
             'Hyper entry link' => ['hyper', ['linkTypeHandle' => 'entry', 'linkSiteId' => 1, 'linkValue' => [], 'linkText' => 'Hello']],
+            'Hyper 2 cleared entry link' => ['hyper', ['type' => 'verbb\\hyper\\links\\Entry', 'linkValue' => [null], 'linkText' => 'Hello']],
             'Hyper link with a blank value' => ['hyper', ['linkTypeHandle' => 'url', 'linkValue' => ' ', 'linkText' => 'Hello']],
             'Typed Link URL' => ['typed-link', ['type' => 'url', 'linkedUrl' => '', 'linkedId' => null, 'payload' => '{"customText":"Hello"}']],
             'Typed Link entry' => ['typed-link', ['type' => 'entry', 'linkedUrl' => null, 'linkedId' => null, 'customText' => 'Hello']],
@@ -548,6 +675,87 @@ final class ContentMigrationServiceTest extends TestCase
         self::assertSame('Hello', $method->invoke($service, $value, $nested));
     }
 
+    public function testReadsATypedLinkThatWouldSerializeAsEmpty(): void
+    {
+        $link = new TypedLinkFixture(['linkedId' => 7, 'linkedSiteId' => 1, 'customText' => 'Go 🚀']);
+        $element = $this->createStub(ElementInterface::class);
+        $element->method('getFieldValue')->willReturn($link);
+        $element->method('getSerializedFieldValues')->willReturn(['cta' => '{"type":"entry","linkedId":null,"payload":null}']);
+
+        self::assertSame(
+            ['type' => 'entry', 'linkedId' => 7, 'linkedSiteId' => 2, 'customText' => 'Go 🚀'],
+            (new \ReflectionMethod(ContentMigrationService::class, 'getStoredFieldValue'))->invoke(
+                new ContentMigrationService(),
+                $element,
+                new FieldAudit(['sourceKind' => 'typed-link']),
+                ['runtimeHandle' => 'cta'],
+            ),
+        );
+    }
+
+    public function testSavingKeepsTypedLinksAndMakesNoRevision(): void
+    {
+        class_exists('lenz\\linkfield\\fields\\LinkField') || class_alias(TypedLinkFieldFixture::class, 'lenz\\linkfield\\fields\\LinkField');
+        $record = 'lenz\\linkfield\\records\\LinkRecord';
+        class_exists($record) || class_alias(TypedLinkFixture::class, $record);
+        $filled = new TypedLinkFieldFixture('filled');
+        $empty = new TypedLinkFieldFixture('empty');
+        $layout = $this->createStub(\craft\models\FieldLayout::class);
+        $layout->method('getCustomFields')->willReturn([$filled, $empty, new Link(['handle' => 'native'])]);
+        $element = $this->createStub(ElementInterface::class);
+        $element->method('getFieldLayout')->willReturn($layout);
+        $element->method('getFieldValue')->willReturnMap([
+            ['filled', new TypedLinkFixture(['field' => $filled, 'linkedId' => 7])],
+            ['empty', new TypedLinkFixture(['field' => $empty])],
+        ]);
+
+        $duringSave = null;
+        $previousApp = \Craft::$app;
+        \Craft::$app = new class(function(object $services) use (&$duringSave, $element, $filled, $empty, $record) {
+            $services->trigger(Elements::EVENT_BEFORE_SAVE_ELEMENT, new ElementEvent(['element' => $element]));
+            $services->trigger(Revisions::EVENT_BEFORE_CREATE_REVISION, $revision = new RevisionEvent());
+            Event::trigger($record, BaseActiveRecord::EVENT_BEFORE_UPDATE, $update = new ModelEvent());
+            Event::trigger($record, BaseActiveRecord::EVENT_BEFORE_INSERT, $insert = new ModelEvent());
+            $duringSave = [$filled->required, $empty->required, $revision->handled, $update->isValid, $insert->isValid];
+            throw new \RuntimeException('Save failed.');
+        }) extends \yii\base\Component {
+            public function __construct(private readonly \Closure $save)
+            {
+                parent::__construct();
+            }
+
+            public function getElements(): self
+            {
+                return $this;
+            }
+
+            public function getRevisions(): self
+            {
+                return $this;
+            }
+
+            public function saveElement(): bool
+            {
+                return ($this->save)($this);
+            }
+        };
+
+        try {
+            (new \ReflectionMethod(ContentMigrationService::class, 'saveNativeValue'))->invoke(new ContentMigrationService(), $element);
+            self::fail('The error of the save should pass through.');
+        } catch (\RuntimeException $e) {
+            self::assertSame('Save failed.', $e->getMessage());
+            self::assertFalse(\Craft::$app->hasEventHandlers(Elements::EVENT_BEFORE_SAVE_ELEMENT));
+            self::assertFalse(\Craft::$app->hasEventHandlers(Revisions::EVENT_BEFORE_CREATE_REVISION));
+            self::assertFalse(Event::hasHandlers($record, BaseActiveRecord::EVENT_BEFORE_UPDATE));
+        } finally {
+            \Craft::$app = $previousApp;
+        }
+
+        self::assertSame([true, false, true, false, true], $duringSave);
+        self::assertFalse($filled->required);
+    }
+
     public function testValuesWithoutTextOrDestinationStayEmpty(): void
     {
         $service = new ContentMigrationService();
@@ -560,6 +768,7 @@ final class ContentMigrationServiceTest extends TestCase
             ['linkTypeHandle' => 'passive', 'uid' => 'link-uid'],
             ['linkTypeHandle' => 'passive', 'linkText' => ''],
             ['linkTypeHandle' => 'entry', 'linkValue' => []],
+            ['type' => 'verbb\\hyper\\links\\Entry', 'linkValue' => [null], 'newWindow' => false, 'linkSiteId' => null],
             ['linkTypeHandle' => 'url', 'linkValue' => ' '],
             ['linkTypeHandle' => 'url', 'newWindow' => true, 'linkText' => ' '],
             ['type' => 'url', 'linkedUrl' => '', 'linkedId' => null, 'payload' => '{"target":"_blank"}'],
@@ -768,6 +977,7 @@ final class ContentMigrationServiceTest extends TestCase
 
     public function testAppliesTypedLinkDefaultTextInsteadOfDisabledCustomText(): void
     {
+        Craft::$app = null;
         $method = new \ReflectionMethod(ContentMigrationService::class, 'convertSourceValue');
         $field = new FieldAudit([
             'sourceKind' => 'typed-link',
