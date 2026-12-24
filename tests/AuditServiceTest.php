@@ -498,6 +498,20 @@ PHP,
         self::assertSame(['url'], $this->extractLinkTypes($resolved));
     }
 
+    public function testRefusesFieldsWhoseContentIsStoredInAnotherField(): void
+    {
+        // Hyper gives its link types a field layout, and Vizy its blocks. Both are elements without a row of their own.
+        $hyperLink = new class {
+        };
+        class_alias($hyperLink::class, 'verbb\\hyper\\base\\Link');
+        $method = new \ReflectionMethod(AuditService::class, 'isUsedInsideAnotherField');
+        $entry = (object)['type' => \craft\elements\Entry::class];
+
+        self::assertFalse($method->invoke(new AuditService(), []));
+        self::assertFalse($method->invoke(new AuditService(), [$entry]));
+        self::assertTrue($method->invoke(new AuditService(), [$entry, (object)['type' => 'verbb\\hyper\\base\\Link']]));
+    }
+
     public function testMissingAdvancedFieldsCapabilityIsSafe(): void
     {
         $method = new \ReflectionMethod(AuditService::class, 'nativeAdvancedFields');
