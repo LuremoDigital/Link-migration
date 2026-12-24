@@ -15,6 +15,9 @@ use luremo\linkmigrator\models\FieldAudit;
 use luremo\linkmigrator\services\ContentMigrationService;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use yii\base\Event;
+use yii\base\ModelEvent;
+use yii\db\BaseActiveRecord;
 
 final class LegacyTargetLinkFieldFixture extends Link
 {
@@ -604,6 +607,8 @@ final class ContentMigrationServiceTest extends TestCase
     public function testSavingKeepsTypedLinksAndMakesNoRevision(): void
     {
         class_exists('lenz\\linkfield\\fields\\LinkField') || class_alias(TypedLinkFieldFixture::class, 'lenz\\linkfield\\fields\\LinkField');
+        $record = 'lenz\\linkfield\\records\\LinkRecord';
+        class_exists($record) || class_alias(TypedLinkFixture::class, $record);
         $filled = new TypedLinkFieldFixture('filled');
         $empty = new TypedLinkFieldFixture('empty');
         $layout = $this->createStub(\craft\models\FieldLayout::class);
@@ -617,10 +622,12 @@ final class ContentMigrationServiceTest extends TestCase
 
         $duringSave = null;
         $previousApp = \Craft::$app;
-        \Craft::$app = new class(function(object $services) use (&$duringSave, $element, $filled, $empty) {
+        \Craft::$app = new class(function(object $services) use (&$duringSave, $element, $filled, $empty, $record) {
             $services->trigger(Elements::EVENT_BEFORE_SAVE_ELEMENT, new ElementEvent(['element' => $element]));
             $services->trigger(Revisions::EVENT_BEFORE_CREATE_REVISION, $revision = new RevisionEvent());
-            $duringSave = [$filled->required, $empty->required, $revision->handled];
+            Event::trigger($record, BaseActiveRecord::EVENT_BEFORE_UPDATE, $update = new ModelEvent());
+            Event::trigger($record, BaseActiveRecord::EVENT_BEFORE_INSERT, $insert = new ModelEvent());
+            $duringSave = [$filled->required, $empty->required, $revision->handled, $update->isValid, $insert->isValid];
             throw new \RuntimeException('Save failed.');
         }) extends \yii\base\Component {
             public function __construct(private readonly \Closure $save)
@@ -651,11 +658,12 @@ final class ContentMigrationServiceTest extends TestCase
             self::assertSame('Save failed.', $e->getMessage());
             self::assertFalse(\Craft::$app->hasEventHandlers(Elements::EVENT_BEFORE_SAVE_ELEMENT));
             self::assertFalse(\Craft::$app->hasEventHandlers(Revisions::EVENT_BEFORE_CREATE_REVISION));
+            self::assertFalse(Event::hasHandlers($record, BaseActiveRecord::EVENT_BEFORE_UPDATE));
         } finally {
             \Craft::$app = $previousApp;
         }
 
-        self::assertSame([true, false, true], $duringSave);
+        self::assertSame([true, false, true, false, true], $duringSave);
         self::assertFalse($filled->required);
     }
 
