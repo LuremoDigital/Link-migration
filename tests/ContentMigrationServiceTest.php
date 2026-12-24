@@ -53,6 +53,59 @@ final class ContentMigrationServiceTest extends TestCase
         ], $conversion['payload']);
     }
 
+    public function testConvertsHyper3ValuesByLinkTypeHandle(): void
+    {
+        $audit = new FieldAudit([
+            'sourceKind' => 'hyper',
+            'rawSettings' => ['linkTypes' => [
+                ['type' => 'verbb\\hyper\\links\\Url', 'handle' => 'url'],
+                ['type' => 'verbb\\hyper\\links\\Phone', 'handle' => 'phone'],
+                ['type' => 'verbb\\hyper\\links\\Email', 'handle' => 'support-address'],
+            ]],
+        ]);
+        $method = new \ReflectionMethod(ContentMigrationService::class, 'convertSourceValue');
+
+        foreach ([
+            'url' => ['url', 'https://example.test'],
+            'phone' => ['tel', '+31612345678'],
+            'support-address' => ['email', 'support@example.test'],
+        ] as $handle => [$nativeType, $linkValue]) {
+            $value = ['linkTypeHandle' => $handle, 'uid' => 'link-uid', 'linkValue' => $linkValue];
+            $conversion = $method->invoke(new ContentMigrationService(), $audit, $value, 1);
+
+            self::assertSame('ok', $conversion['status'], $handle);
+            self::assertSame(['type' => $nativeType, 'value' => $linkValue], $conversion['payload'], $handle);
+            self::assertSame([], $conversion['warnings'], $handle);
+            self::assertSame($value, $conversion['backup'], $handle);
+        }
+    }
+
+    public function testNamesTheHyper3HandleTheFieldNoLongerKnows(): void
+    {
+        $conversion = (new \ReflectionMethod(ContentMigrationService::class, 'convertHyperValue'))->invoke(
+            new ContentMigrationService(),
+            ['linkTypeHandle' => 'removed-type', 'linkValue' => 'plain text'],
+        );
+
+        self::assertSame('unsupported', $conversion['status']);
+        self::assertSame(['Unsupported Hyper link type for content migration: removed-type'], $conversion['warnings']);
+    }
+
+    public function testHyper3LinkWithoutValueIsEmpty(): void
+    {
+        $method = new \ReflectionMethod(ContentMigrationService::class, 'isEmptyHyperValue');
+
+        self::assertTrue($method->invoke(new ContentMigrationService(), [
+            'linkTypeHandle' => 'url',
+            'uid' => 'link-uid',
+            'newWindow' => false,
+        ]));
+        self::assertFalse($method->invoke(new ContentMigrationService(), [
+            'linkTypeHandle' => 'entry',
+            'linkValue' => [3],
+        ]));
+    }
+
     public function testValidatesUrlValuesAgainstPreparedFieldSettings(): void
     {
         $method = new \ReflectionMethod(ContentMigrationService::class, 'validateTargetPayload');

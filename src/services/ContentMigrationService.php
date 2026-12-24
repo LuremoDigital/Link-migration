@@ -688,7 +688,7 @@ class ContentMigrationService extends Component
 
         if (
             is_array($value) &&
-            isset($value['type']) &&
+            (isset($value['type']) || isset($value['linkTypeHandle'])) &&
             empty($value['linkedUrl']) &&
             empty($value['linkedId']) &&
             !isset($value['linkValue']) &&
@@ -708,12 +708,15 @@ class ContentMigrationService extends Component
         return false;
     }
 
-    private function convertHyperValue(mixed $value, ?int $elementSiteId = null): array
+    private function convertHyperValue(mixed $value, ?int $elementSiteId = null, array $linkTypes = []): array
     {
         $backup = $this->backupPayload($value);
         $warnings = [];
 
-        $type = $this->normalizeType($this->readHyperProperty($value, ['type', 'linkType', 'handle']));
+        $type = $this->normalizeType(
+            $this->readHyperProperty($value, ['type', 'linkType', 'handle'])
+            ?? $this->resolveHyperTypeHandle($this->readHyperProperty($value, ['linkTypeHandle']), $linkTypes)
+        );
         $text = $this->readHyperProperty($value, ['text', 'label', 'linkText']);
         $target = $this->readHyperProperty($value, ['target', 'newWindow']);
         $urlSuffix = $this->readHyperProperty($value, ['urlSuffix']);
@@ -821,11 +824,26 @@ class ContentMigrationService extends Component
         ];
     }
 
+    /**
+     * Hyper 3 values name their link type by the handle it has on the field, not by class.
+     * A handle the field no longer knows is returned as is, so the report can name it.
+     */
+    private function resolveHyperTypeHandle(mixed $handle, array $linkTypes): mixed
+    {
+        foreach ($linkTypes as $linkType) {
+            if (is_array($linkType) && isset($linkType['type']) && ($linkType['handle'] ?? null) === $handle) {
+                return $linkType['type'];
+            }
+        }
+
+        return $handle;
+    }
+
     private function convertSourceValue(FieldAudit $fieldAudit, mixed $value, ?int $elementSiteId): array
     {
         $conversion = $fieldAudit->sourceKind === 'typed-link'
             ? $this->convertTypedLinkValue($value, $elementSiteId)
-            : $this->convertHyperValue($value, $elementSiteId);
+            : $this->convertHyperValue($value, $elementSiteId, (array)($fieldAudit->rawSettings['linkTypes'] ?? []));
 
         if ($fieldAudit->sourceKind === 'typed-link' && $conversion['status'] === 'ok') {
             $allowCustomText = $fieldAudit->rawSettings['allowCustomText'] ?? true;
