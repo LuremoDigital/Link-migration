@@ -1226,7 +1226,7 @@ class ContentMigrationService extends Component
         }
 
         if (in_array($type, ['email', 'tel', 'url'], true)) {
-            // Not `Link::types()`, which is private before Craft 5.10.
+            // Not `Link::types()`, which is private before Craft 5.9.5.
             $linkTypeClass = ['email' => Email::class, 'tel' => Phone::class, 'url' => Url::class][$type];
             $linkType = new $linkTypeClass($targetField->typeSettings[$type] ?? []);
             $value = $payload['value'] ?? null;
