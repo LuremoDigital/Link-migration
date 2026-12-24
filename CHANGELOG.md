@@ -39,6 +39,7 @@
 - A Hyper text, new-tab setting, URL suffix or class that the native field cannot store now gives a warning. Before, only the title, ARIA label and custom attributes did, and the rest was dropped without one.
 - A link to a draft is now copied as a link to its published element. Before, the native link had no URL.
 - A native field is now recognized by its UID. Before, another field that got the handle of a deleted native field could be filled with links.
+- A native field that you renamed to the handle of its deleted source field is no longer taken for a source field. Before, migrating it again replaced it with a new, empty field in the layouts.
 - A Hyper link with an empty destination and no text is now treated as empty, instead of giving a warning.
 - A field no longer counts as ready when a later `content` run fails.
 - `finalize` now checks every field layout before it saves the first one, so an invalid layout no longer leaves a field switched over in only some of its layouts.
