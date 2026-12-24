@@ -19,4 +19,14 @@ class FieldAudit extends Model
     public MappingDecision $mapping;
     public array $warnings = [];
     public array $rawSettings = [];
+    /** @var string[] The handles this field has in the field layouts that use it. */
+    public array $layoutHandles = [];
+
+    /**
+     * @return string[] The handles that templates can reach this field by.
+     */
+    public function templateHandles(): array
+    {
+        return array_values(array_unique($this->layoutHandles ?: [$this->handle]));
+    }
 }

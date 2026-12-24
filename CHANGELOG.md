@@ -1,5 +1,47 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `php craft link-migrator` guides you through the whole migration. It asks before each write, offers a database backup, lists links that need attention with the entry they are in, and continues where you left off when you run it again. It recognizes whether fields can be changed in the current environment or arrive through deployed project config. Without an interactive terminal it changes nothing and only shows how far each field is. All `link-migrator/migrate` commands still work.
+- `finalize --keep-handles=1` gives each native field the handle of its source field in the field layouts, so templates can keep using `entry.ctaLink`. The guide does this by default. Without the option, `finalize` leaves the handles as they were.
+
+### Changed
+
+- `finalize` now fails where `allowAdminChanges` is disabled. Before, it changed the field layouts in that database only.
+- A native field now takes over the width, tip, warning and conditions of its source field in the layout, besides the label, instructions and required setting.
+- Until `finalize`, the label of the native field ends in “(new, not in use yet)”, so editors can tell the two fields apart.
+- A field that is used more than once in the same layout is now reported by the audit as unsupported, instead of failing on every entry with “Prepared target field is missing from the element field layout”.
+- `content` no longer rewrites a value that already matches its source, such as one in a revision that Craft made during an earlier run.
+
+### Fixed
+
+- A link to a deleted element no longer holds up the migration, and no longer loses its text. It is copied as it is: a native link to a deleted element has no URL, just like the source link. The report counts these links under `deadLinks`, and the guide lists the ones you can repair.
+- `prepare-fields` and `finalize` now save field layouts in the project config. Before, they changed only the database, so deployed environments never got the native fields in their layouts. If you ran `prepare-fields` with an earlier version, run it again before you deploy.
+- On multi-site installs, links to entries, assets and categories now keep the site they point to. Before, every site linked to the element in the primary site, without a warning. Run `migrate/content` again to correct fields that are not finalized yet. A link to an element in another site no longer blocks finalization.
+- `mismatches` no longer reports the source fields in `config/project`. Before, a Hyper field with its own link types always gave mismatches that no template change could solve.
+- `mismatches` also finds fields by the handle that a field layout gives them, and scans the `@templates` folder when it is not in the project root.
+- `prepare-fields` and `finalize` now report a field layout that cannot be saved. Before, `finalize` could mark such a field as finalized.
+- Hyper 3 fields that use a shared Link Type Config, the default for new fields, are now audited and prepared with the link types of that config instead of being refused with “Hyper field has no enabled link types”.
+- Content migration now recognizes the link type of values saved or loaded by Hyper 3. Before, URL links gave a warning that kept their field from `readyToFinalize`, and entry, asset, category, email and phone links were skipped with an “Unsupported Hyper link type” warning. If you ran `migrate/content` on Hyper 3 with an earlier version, run it again.
+- The title and ARIA label of Hyper links are no longer lost. Run `migrate/content` again to add them to fields that are not finalized yet. A native field prepared by an earlier version needs **ARIA Label** enabled under its Advanced Fields first; until then, links that have one give a warning.
+- Custom attributes on Hyper links are no longer dropped without a warning. `title`, `aria-label`, `class`, `id`, `rel`, `target="_blank"` and `download` move to the matching setting of the native link; `download` needs **Download** enabled under the Advanced Fields of the native field. Other attributes, such as `data-*`, give a warning that names them and keep their field from being finalized until they are removed from the Hyper link. In old revisions, which nobody can edit, they do not hold up the field: the report lists them under `revisionLosses`, and the guide names them before you confirm. Run `migrate/content` again for fields that are not finalized yet.
+- A link with a text but no destination, such as one of Hyper's Passive type, is no longer skipped as an empty value. Craft cannot store such a link, so its text was lost without a warning. It now gives a warning and keeps its field from being finalized until you give the link a destination or clear it. In old revisions it does not hold up the field: the report lists the texts under `revisionTexts`, and the guide shows them before you confirm. `finalize` also refuses fields that an earlier version marked as ready if they still have such a link.
+- The guide now recommends `php craft utils/prune-revisions --max-revisions=0`. Without the option, Craft asks how many revisions to keep and suggests `maxRevisions`, so the revision with the problem usually stayed.
+- The warning for SMS links no longer says that Craft has no SMS link type. Craft has one since 5.7, but Link Migrator does not convert SMS links.
+- `mismatches` and the guide now name `tel` instead of `phone` as the native type for Hyper phone links.
+- `content` now copies a link again when only its text, new-tab setting or another attribute changed in the source field, and `finalize` checks these too. Before, both only compared the type and destination, so such a change was lost without a warning. Changes made by hand in the native field before the switch are replaced by the source link.
+- A Hyper link that is cleared after it was copied is now cleared in the native field as well. Before, the old link came back after the switch. For Typed Link, `content` gives a warning instead. A native link that was filled in by hand is left alone.
+- A Hyper text, new-tab setting, URL suffix or class that the native field cannot store now gives a warning. Before, only the title, ARIA label and custom attributes did, and the rest was dropped without one.
+- A link to a draft is now copied as a link to its published element. Before, the native link had no URL.
+- A native field is now recognized by its UID. Before, another field that got the handle of a deleted native field could be filled with links.
+- A Hyper link with an empty destination and no text is now treated as empty, instead of giving a warning.
+- A field no longer counts as ready when a later `content` run fails.
+- `finalize` now checks every field layout before it saves the first one, so an invalid layout no longer leaves a field switched over in only some of its layouts.
+- A dry run of `content` now counts links that can only be copied in part as warnings, also when they were copied before. Like a real run, it then returns a non-zero exit code.
+- On multi-site installs, the first `migrate/content` no longer reports “Native Link target does not match the current Hyper value” for revisions that Craft creates during the run.
+
 ## 2.0.0 - 2026-08-17
 
 ### Changed

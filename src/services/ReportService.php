@@ -89,7 +89,7 @@ class ReportService extends Component
         $controller->stdout("- Finalize only updates field layouts; v1 does not delete Hyper fields automatically.\n\n");
     }
 
-    public function writeFieldResult(MigrationReport $report, FieldMigrationResult $result, Controller $controller): void
+    public function writeFieldResult(MigrationReport $report, FieldMigrationResult $result, ?Controller $controller = null): void
     {
         $payload = [
             'summary' => [
@@ -106,10 +106,10 @@ class ReportService extends Component
         ];
 
         $this->persist($report, $payload);
-        $controller->stdout($this->renderSummary($payload['summary']));
+        $controller?->stdout($this->renderSummary($payload['summary']));
     }
 
-    public function writeContentResult(MigrationReport $report, ContentMigrationResult $result, Controller $controller): void
+    public function writeContentResult(MigrationReport $report, ContentMigrationResult $result, ?Controller $controller = null): void
     {
         $payload = [
             'summary' => [
@@ -118,6 +118,9 @@ class ReportService extends Component
                 'warnings' => $result->warningCount,
                 'errors' => $result->errorCount,
                 'backups' => $result->backupCount,
+                'deadLinks' => $result->deadLinkCount,
+                'revisionLosses' => $result->revisionLossCount,
+                'revisionTexts' => $result->revisionTextCount,
             ],
             'detailLimit' => $result->detailLimit(),
             'truncatedDetails' => [
@@ -126,19 +129,25 @@ class ReportService extends Component
                 'warnings' => max(0, $result->warningCount - count($result->warnings)),
                 'errors' => max(0, $result->errorCount - count($result->errors)),
                 'backups' => max(0, $result->backupCount - count($result->backups)),
+                'deadLinks' => max(0, $result->deadLinkCount - count($result->deadLinks)),
+                'revisionLosses' => max(0, $result->revisionLossCount - count($result->revisionLosses)),
+                'revisionTexts' => max(0, $result->revisionTextCount - count($result->revisionTexts)),
             ],
             'migrated' => $result->migrated,
             'skipped' => $result->skipped,
             'warnings' => $result->warnings,
             'errors' => $result->errors,
             'backups' => $result->backups,
+            'deadLinks' => $result->deadLinks,
+            'revisionLosses' => $result->revisionLosses,
+            'revisionTexts' => $result->revisionTexts,
         ];
 
         $this->persist($report, $payload);
-        $controller->stdout($this->renderSummary($payload['summary']));
+        $controller?->stdout($this->renderSummary($payload['summary']));
     }
 
-    public function writeCutoverResult(MigrationReport $report, CutoverResult $result, Controller $controller): void
+    public function writeCutoverResult(MigrationReport $report, CutoverResult $result, ?Controller $controller = null): void
     {
         $payload = [
             'summary' => [
@@ -152,7 +161,7 @@ class ReportService extends Component
         ];
 
         $this->persist($report, $payload);
-        $controller->stdout($this->renderSummary($payload['summary']));
+        $controller?->stdout($this->renderSummary($payload['summary']));
     }
 
     private function persist(MigrationReport $report, array $payload): void

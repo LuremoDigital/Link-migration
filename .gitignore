@@ -9,4 +9,6 @@ Thumbs.db
 .phpunit.cache/
 AGENTS.md
 TODOS.md
-docs/
+docs/*
+!docs/adr/
+!docs/REFERENCE.md

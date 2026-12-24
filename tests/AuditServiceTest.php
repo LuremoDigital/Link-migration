@@ -163,6 +163,19 @@ PHP,
         self::assertSame(['lenz\\linkfield', 'lenz\\\\linkfield', 'typedlinkfield'], $patterns);
     }
 
+    public function testMismatchScannerNamesTheNativeTypesForHyperClasses(): void
+    {
+        $replacements = array_column($this->scan([
+            'src/HyperLinks.php' => <<<'PHP'
+<?php
+use verbb\hyper\links\Phone;
+$class = 'verbb\\hyper\\links\\Phone';
+PHP,
+        ], []), 'replacement');
+
+        self::assertSame(array_fill(0, 2, 'entry, asset, category, email, tel, url'), $replacements);
+    }
+
     public function testMismatchScannerPreservesTypedLinkTextHelperSemanticsInGuidance(): void
     {
         $matches = $this->scan([
@@ -227,7 +240,7 @@ TWIG,
         self::assertSame(1, array_count_values($patterns)['.site']);
     }
 
-    public function testMismatchScannerWarnsThatCrossSiteTargetsAreLossy(): void
+    public function testMismatchScannerReadsTheSiteFromTheLinkedElement(): void
     {
         $matches = $this->scan([
             'templates/typed-link.twig' => <<<'TWIG'
@@ -236,8 +249,9 @@ TWIG,
 TWIG,
         ]);
 
+        self::assertCount(2, $matches);
         foreach ($matches as $match) {
-            self::assertStringContainsString('cannot preserve', $match['reason']);
+            self::assertSame('.element.siteId', $match['replacement']);
         }
     }
 
@@ -438,6 +452,52 @@ PHP,
         ], 'typed-link'));
     }
 
+    public function testResolvesHyper3LinkTypesFromTheField(): void
+    {
+        $settings = $this->resolveHyperLinkTypes(new class() {
+            public string $linkTypeConfig = '0ce3eacd-f0fa-4a32-94b2-022acc6c8fa8';
+
+            public function getLinkTypes(): array
+            {
+                return array_map(static fn(array $config): object => new class($config) {
+                    public function __construct(private readonly array $config)
+                    {
+                    }
+
+                    public function getSettingsConfigForDb(): array
+                    {
+                        return $this->config;
+                    }
+                }, [
+                    ['type' => 'verbb\\hyper\\links\\Url', 'handle' => 'url', 'enabled' => true],
+                    ['type' => 'verbb\\hyper\\links\\Email', 'handle' => 'email', 'enabled' => false],
+                    ['type' => 'verbb\\hyper\\links\\Entry', 'handle' => 'product-page', 'enabled' => true],
+                ]);
+            }
+        }, ['linkTypes' => []]);
+
+        self::assertSame(['url', 'email', 'product-page'], array_column($settings['linkTypes'], 'handle'));
+        self::assertSame(['url', 'entry'], $this->extractLinkTypes($settings));
+    }
+
+    public function testKeepsStoredHyper2LinkTypes(): void
+    {
+        $settings = ['linkTypes' => [
+            ['type' => 'verbb\\hyper\\links\\Url', 'handle' => 'default-verbb-hyper-links-url', 'enabled' => true],
+            ['type' => 'verbb\\hyper\\links\\Email', 'handle' => 'default-verbb-hyper-links-email', 'enabled' => false],
+        ]];
+
+        $resolved = $this->resolveHyperLinkTypes(new class() {
+            public function getLinkTypes(): array
+            {
+                throw new \LogicException('Hyper 2 fields own their stored link types.');
+            }
+        }, $settings);
+
+        self::assertSame($settings, $resolved);
+        self::assertSame(['url'], $this->extractLinkTypes($resolved));
+    }
+
     public function testMissingAdvancedFieldsCapabilityIsSafe(): void
     {
         $method = new \ReflectionMethod(AuditService::class, 'nativeAdvancedFields');
@@ -459,12 +519,60 @@ PHP,
         self::assertNull($settings['typeSettings']['entry']['sources']);
     }
 
+    private function resolveHyperLinkTypes(object $field, array $settings): array
+    {
+        return (new \ReflectionMethod(AuditService::class, 'resolveHyperLinkTypes'))
+            ->invoke(new AuditService(), $field, $settings);
+    }
+
+    private function extractLinkTypes(array $settings): array
+    {
+        return (new \ReflectionMethod(AuditService::class, 'extractLinkTypes'))
+            ->invoke(new AuditService(), $settings);
+    }
+
+    public function testProjectConfigIsNotTemplateCode(): void
+    {
+        $matches = $this->scan([
+            'config/project/fields/cta.yaml' => "type: verbb\\hyper\\links\\Url\n",
+            'config/app.php' => "<?php return ['x' => 'verbb\\hyper\\links\\Url'];\n",
+        ]);
+
+        self::assertCount(1, $matches);
+        self::assertStringEndsWith('app.php', $matches[0]['file']);
+    }
+
+    public function testFindsTheLinesThatReadAFieldHandle(): void
+    {
+        $references = $this->withFiles([
+            'templates/a.twig' => implode("\n", [
+                '{{ entry.cta.url }}',
+                '{{ entry.ctaNative.url }}',
+                '<a class="cta">',
+                "{{ entry['cta'].url }}",
+                '{# entry.cta #}',
+            ]),
+            'src/A.php' => "<?php\n\$entry->getFieldValue('cta');\n// \$entry->cta\n\$entry->cta;\n",
+        ], static fn() => (new AuditService())->findHandleReferences(['cta', 'other']));
+
+        $places = array_map(static fn(array $item) => basename($item['file']) . ':' . $item['line'], $references['cta']);
+        sort($places);
+        self::assertSame(['A.php:2', 'A.php:4', 'a.twig:1', 'a.twig:4'], $places);
+        self::assertSame([], $references['other']);
+    }
+
     private function scan(array $files, array $sourceFieldHandles = ['cta']): array
     {
+        return $this->withFiles($files, static fn() => (new AuditService())->findMismatchReferences($sourceFieldHandles));
+    }
+
+    private function withFiles(array $files, callable $callback): array
+    {
         $root = sys_get_temp_dir() . '/link-migrator-' . bin2hex(random_bytes(4));
-        mkdir($root . '/templates', 0777, true);
-        mkdir($root . '/src', 0777, true);
         foreach ($files as $path => $contents) {
+            if (!is_dir(dirname($root . '/' . $path))) {
+                mkdir(dirname($root . '/' . $path), 0777, true);
+            }
             file_put_contents($root . '/' . $path, $contents);
         }
 
@@ -472,15 +580,10 @@ PHP,
         Craft::setAlias('@root', $root);
 
         try {
-            return (new AuditService())->findMismatchReferences($sourceFieldHandles);
+            return $callback();
         } finally {
             Craft::setAlias('@root', $previousRoot === false ? null : $previousRoot);
-            foreach (array_keys($files) as $path) {
-                unlink($root . '/' . $path);
-            }
-            rmdir($root . '/templates');
-            rmdir($root . '/src');
-            rmdir($root);
+            \yii\helpers\FileHelper::removeDirectory($root);
         }
     }
 }

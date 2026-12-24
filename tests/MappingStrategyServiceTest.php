@@ -29,6 +29,8 @@ final class MappingStrategyServiceTest extends TestCase
         self::assertSame(['url', 'email', 'tel', 'entry'], $decision->craftLinkTypes);
         self::assertContains('label', $decision->advancedFields);
         self::assertContains('target', $decision->advancedFields);
+        self::assertContains('title', $decision->advancedFields);
+        self::assertContains('ariaLabel', $decision->advancedFields);
     }
 
     public function testMultipleHyperLinksAreUnsupported(): void
