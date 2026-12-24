@@ -10,6 +10,8 @@ use craft\elements\Asset;
 use craft\elements\Category;
 use craft\elements\Entry;
 use craft\elements\db\ElementQuery;
+use craft\fields\data\LinkData;
+use craft\helpers\Html;
 use luremo\linkmigrator\LinkMigrator;
 use luremo\linkmigrator\models\AuditResult;
 use luremo\linkmigrator\models\ContentMigrationResult;
@@ -19,6 +21,15 @@ use luremo\linkmigrator\models\MappingDecision;
 class ContentMigrationService extends Component
 {
     private const NATIVE_LINK_TYPES = ['asset', 'category', 'email', 'entry', 'phone', 'tel', 'url'];
+    private const ADVANCED_FIELD_LABELS = [
+        'target' => 'Target',
+        'title' => 'Title Text',
+        'class' => 'Class Name',
+        'id' => 'ID',
+        'rel' => 'Relation (rel)',
+        'ariaLabel' => 'ARIA Label',
+        'download' => 'Download',
+    ];
     private array $fieldContextCache = [];
     private array $rawContentCache = [];
 
@@ -133,7 +144,12 @@ class ContentMigrationService extends Component
                                 ]);
                             }
 
-                            if ($this->migratedTargetIsCurrent($element, $fieldMapping->targetHandle, $conversion['payload'])) {
+                            // A real run counts these when it reads the field back, also for links copied earlier.
+                            if (!empty($options['dryRun']) && $conversion['warnings'] !== []) {
+                                $this->recordWarning($result, $options, $fieldAudit->handle, $fieldAudit->uid, $element, $conversion['warnings'], $conversion['backup']);
+                            }
+
+                            if ($this->migratedTargetIsCurrent($element, $fieldMapping->targetHandle, $conversion['payload'], $conversion['mappedAttributes'] ?? [])) {
                                 $this->recordSkipped($result, $options, $fieldAudit->handle, $fieldAudit->uid, $element, 'Already migrated.');
                                 continue;
                             }
@@ -259,7 +275,7 @@ class ContentMigrationService extends Component
                         $conversion['status'] !== 'ok' ||
                         $conversion['warnings'] !== [] ||
                         !$this->elementSupportsField($element, $fieldMapping->targetHandle, $layoutIds) ||
-                        !$this->migratedTargetIsCurrent($element, $fieldMapping->targetHandle, $conversion['payload'])
+                        !$this->migratedTargetIsCurrent($element, $fieldMapping->targetHandle, $conversion['payload'], $conversion['mappedAttributes'] ?? [])
                     ) {
                         $unverified[] = [
                             'field' => $fieldAudit->handle,
@@ -380,12 +396,22 @@ class ContentMigrationService extends Component
         return ['or', ...array_values($pairs)];
     }
 
-    private function migratedTargetIsCurrent(ElementInterface $element, string $targetHandle, array $expectedPayload): bool
+    /**
+     * @param string[] $mappedAttributes Payload keys that hold custom attributes of the Hyper link
+     */
+    private function migratedTargetIsCurrent(ElementInterface $element, string $targetHandle, array $expectedPayload, array $mappedAttributes = []): bool
     {
         $stored = $this->readNativePayload($element, $targetHandle);
         // Versions up to 1.5.0 dropped these Hyper attributes; a value without them is not done yet.
         foreach (['title', 'ariaLabel'] as $attribute) {
             if (!empty($expectedPayload[$attribute]) && is_array($stored) && empty($stored[$attribute])) {
+                return false;
+            }
+        }
+
+        // Earlier versions dropped custom attributes, but could store the value that one replaces or adds to.
+        foreach ($mappedAttributes as $attribute) {
+            if (is_array($stored) && ($stored[$attribute] ?? null) !== $expectedPayload[$attribute]) {
                 return false;
             }
         }
@@ -886,6 +912,7 @@ class ContentMigrationService extends Component
                 'label' => $text,
                 'target' => $target ? '_blank' : null,
             ],
+            'customAttributes' => $this->readHyperProperty($value, ['customAttributes']),
             'warnings' => $warnings,
             'isDead' => $isDead,
             'backup' => $backup,
@@ -980,7 +1007,22 @@ class ContentMigrationService extends Component
         }
 
         if ($sourceKind === 'hyper') {
-            foreach (['title', 'ariaLabel'] as $attribute) {
+            [$customPayload, $lostAttributes] = $this->mapCustomAttributes(
+                $conversion['customAttributes'] ?? null,
+                (string)($payload['class'] ?? ''),
+                property_exists($targetField, 'advancedFields'),
+            );
+            $payload = [...$payload, ...$customPayload];
+            if ($lostAttributes !== []) {
+                // Without the words "native Link field", which tell the guide that a field setting solves it.
+                $conversion['warnings'][] = sprintf(
+                    'Craft links cannot hold these custom attributes of the Hyper link: %s. Move them to your template if you need them, remove them from the Hyper link and run the content migration again.',
+                    implode(', ', $lostAttributes),
+                );
+            }
+
+            $checkedAttributes = array_intersect_key(self::ADVANCED_FIELD_LABELS, ['title' => true, 'ariaLabel' => true, ...$customPayload]);
+            foreach ($checkedAttributes as $attribute => $label) {
                 if (empty($payload[$attribute])) {
                     continue;
                 }
@@ -992,10 +1034,15 @@ class ContentMigrationService extends Component
                     unset($payload[$attribute]);
                     $conversion['warnings'][] = sprintf(
                         'Prepared native Link field cannot store the Hyper %1$s. Enable %1$s under Advanced Fields of the native field and run the content migration again.',
-                        $attribute === 'title' ? 'Title Text' : 'ARIA Label',
+                        $label,
                     );
                 }
             }
+
+            if (empty($payload['download'])) {
+                unset($payload['filename']);
+            }
+            $conversion['mappedAttributes'] = array_keys(array_intersect_key($customPayload, $payload));
         }
 
         if ($sourceKind === 'typed-link') {
@@ -1037,6 +1084,59 @@ class ContentMigrationService extends Component
 
         $conversion['payload'] = $payload;
         return $conversion;
+    }
+
+    /**
+     * Gives custom attributes of a Hyper link the place that a native link has for them. As in Hyper,
+     * they replace the link's own value but add to its classes.
+     *
+     * @return array{0: array<string, mixed>, 1: string[]} The payload, and the names that have no place in it
+     */
+    private function mapCustomAttributes(mixed $rows, string $ownClass, bool $hasAdvancedFields): array
+    {
+        $attributes = [];
+        foreach (is_array($rows) ? $rows : [] as $row) {
+            $name = is_array($row) && is_scalar($row['attribute'] ?? null) ? trim((string)$row['attribute']) : '';
+            if ($name !== '') {
+                $value = $row['value'] ?? '';
+                $attributes[strtolower($name)] = [$name, is_scalar($value) ? trim((string)$value) : ''];
+            }
+        }
+
+        $payload = [];
+        $lost = [];
+        foreach ($attributes as $key => [$name, $value]) {
+            $native = match ((string)$key) {
+                'title', 'id' => [$key => $value],
+                'aria-label' => ['ariaLabel' => $value],
+                'rel' => ['rel' => $this->normalizeSpaces($value)],
+                'class' => ['class' => $value === '' ? '' : $this->normalizeSpaces("$ownClass $value")],
+                'target' => ['target' => strtolower($value) === '_blank' ? '_blank' : ''],
+                'download' => ['download' => true, ...($value === '' ? [] : ['filename' => $value])],
+                default => [],
+            };
+
+            $hasPlace = $hasAdvancedFields && $native !== [] && property_exists(LinkData::class, array_key_first($native));
+            // Craft drops empty values and rewrites characters like the colon in `md:flex`.
+            $isKept = array_filter($native) === $native && match ((string)$key) {
+                'id' => Html::id($value) === $value,
+                'class', 'rel' => array_filter(explode(' ', reset($native)), static fn($token) => Html::id($token) !== $token) === [],
+                default => true,
+            };
+
+            if ($hasPlace && $isKept) {
+                $payload = [...$payload, ...$native];
+            } else {
+                $lost[] = $name;
+            }
+        }
+
+        return [$payload, $lost];
+    }
+
+    private function normalizeSpaces(string $value): string
+    {
+        return implode(' ', array_unique(preg_split('/\s+/', $value, -1, PREG_SPLIT_NO_EMPTY)));
     }
 
     private function convertTypedLinkValue(mixed $value, ?int $elementSiteId = null): array

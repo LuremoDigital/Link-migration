@@ -110,6 +110,126 @@ final class ContentMigrationServiceTest extends TestCase
         self::assertStringContainsString('ARIA Label', $conversion['warnings'][0]);
     }
 
+    public function testReportsHyperCustomAttributesWithoutANativePlace(): void
+    {
+        $conversion = $this->convertHyperUrlWithCustomAttributes([
+            ['attribute' => 'data-track', 'value' => 'cta'],
+            ['attribute' => 'hreflang', 'value' => 'nl'],
+        ]);
+
+        self::assertSame('ok', $conversion['status']);
+        self::assertSame(['type' => 'url', 'value' => 'https://example.test'], $conversion['payload']);
+        self::assertCount(1, $conversion['warnings']);
+        self::assertStringContainsString('data-track, hreflang', $conversion['warnings'][0]);
+        // The guide reads this phrase as a problem that a field setting can solve.
+        self::assertStringNotContainsString('native Link field', $conversion['warnings'][0]);
+    }
+
+    public function testEmptyHyperCustomAttributesDoNotWarn(): void
+    {
+        foreach ([null, '', [], [['attribute' => '', 'value' => '']], [['attribute' => ' ', 'value' => null]]] as $rows) {
+            self::assertSame([], $this->convertHyperUrlWithCustomAttributes($rows)['warnings']);
+        }
+    }
+
+    public function testMapsHyperCustomAttributesWithANativePlace(): void
+    {
+        $conversion = $this->convertHyperUrlWithCustomAttributes([
+            ['attribute' => 'ID', 'value' => 'cta'],
+            ['attribute' => 'rel', 'value' => 'nofollow  sponsored'],
+            ['attribute' => 'class', 'value' => 'button wide'],
+            ['attribute' => 'title', 'value' => 'Custom title'],
+            ['attribute' => 'aria-label', 'value' => 'Custom label'],
+            ['attribute' => 'target', 'value' => '_blank'],
+            ['attribute' => 'download', 'value' => 'prices.pdf'],
+        ], ['classes' => 'button', 'linkTitle' => 'Hyper title']);
+
+        // As in Hyper, a custom attribute replaces the link's own value, but adds to its classes.
+        self::assertEquals([
+            'type' => 'url',
+            'value' => 'https://example.test',
+            'title' => 'Custom title',
+            'class' => 'button wide',
+            'id' => 'cta',
+            'rel' => 'nofollow sponsored',
+            'ariaLabel' => 'Custom label',
+            'target' => '_blank',
+            'download' => true,
+            'filename' => 'prices.pdf',
+        ], $conversion['payload']);
+        self::assertSame([], $conversion['warnings']);
+    }
+
+    public function testMapsAHyperDownloadAttributeWithoutAFilename(): void
+    {
+        $conversion = $this->convertHyperUrlWithCustomAttributes([['attribute' => 'download', 'value' => '']]);
+
+        self::assertTrue($conversion['payload']['download']);
+        self::assertArrayNotHasKey('filename', $conversion['payload']);
+        self::assertSame([], $conversion['warnings']);
+    }
+
+    public function testReportsHyperCustomAttributesThatCraftWouldChange(): void
+    {
+        // Craft turns `md:flex` into `md-flex`, ignores an empty value, and its target is a switch for `_blank`.
+        $conversion = $this->convertHyperUrlWithCustomAttributes([
+            ['attribute' => 'class', 'value' => 'md:flex'],
+            ['attribute' => 'title', 'value' => ''],
+            ['attribute' => 'target', 'value' => 'preview'],
+        ], ['classes' => 'button', 'linkTitle' => 'Hyper title']);
+
+        self::assertSame([
+            'type' => 'url',
+            'value' => 'https://example.test',
+            'title' => 'Hyper title',
+            'class' => 'button',
+        ], $conversion['payload']);
+        self::assertCount(1, $conversion['warnings']);
+        self::assertStringContainsString('class, title, target', $conversion['warnings'][0]);
+    }
+
+    public function testNamesTheAdvancedFieldThatAHyperCustomAttributeNeeds(): void
+    {
+        $conversion = $this->convertHyperUrlWithCustomAttributes(
+            [['attribute' => 'download', 'value' => 'prices.pdf'], ['attribute' => 'rel', 'value' => 'nofollow']],
+            [],
+            ['rel'],
+        );
+
+        self::assertSame(['type' => 'url', 'value' => 'https://example.test', 'rel' => 'nofollow'], $conversion['payload']);
+        self::assertCount(1, $conversion['warnings']);
+        self::assertStringContainsString('Enable Download under Advanced Fields of the native field', $conversion['warnings'][0]);
+        self::assertStringContainsString('native Link field', $conversion['warnings'][0]);
+    }
+
+    public function testNativeValueWithoutTheHyperCustomAttributesIsNotCurrent(): void
+    {
+        $method = new \ReflectionMethod(ContentMigrationService::class, 'migratedTargetIsCurrent');
+        $conversion = $this->convertHyperUrlWithCustomAttributes(
+            [['attribute' => 'class', 'value' => 'wide'], ['attribute' => 'id', 'value' => 'cta']],
+            ['classes' => 'button'],
+        );
+
+        foreach ([
+            [false, []],
+            [false, ['class' => 'button', 'id' => 'cta']],
+            [true, ['class' => 'button wide', 'id' => 'cta']],
+        ] as [$isCurrent, $stored]) {
+            $element = $this->createStub(ElementInterface::class);
+            $element->method('getSerializedFieldValues')->willReturn([
+                'ctaNative' => ['type' => 'url', 'value' => 'https://example.test', ...$stored],
+            ]);
+
+            self::assertSame($isCurrent, $method->invoke(
+                new ContentMigrationService(),
+                $element,
+                'ctaNative',
+                $conversion['payload'],
+                $conversion['mappedAttributes'] ?? [],
+            ));
+        }
+    }
+
     public function testNativeValueWithoutTheHyperTitleIsNotCurrent(): void
     {
         $method = new \ReflectionMethod(ContentMigrationService::class, 'migratedTargetIsCurrent');
@@ -477,5 +597,27 @@ final class ContentMigrationServiceTest extends TestCase
         ]);
 
         return (new \ReflectionMethod($service, 'validateTargetPayload'))->invoke($service, $conversion, $targetField, 'hyper');
+    }
+
+    private function convertHyperUrlWithCustomAttributes(
+        mixed $rows,
+        array $value = [],
+        array $advancedFields = ['target', 'title', 'class', 'id', 'rel', 'ariaLabel', 'download'],
+    ): array {
+        $service = new ContentMigrationService();
+        $conversion = (new \ReflectionMethod($service, 'convertHyperValue'))->invoke($service, [
+            'linkTypeHandle' => 'url',
+            'type' => 'url',
+            'linkValue' => 'https://example.test',
+            'customAttributes' => $rows,
+            ...$value,
+        ]);
+
+        return (new \ReflectionMethod($service, 'validateTargetPayload'))->invoke(
+            $service,
+            $conversion,
+            new Link(['types' => ['url'], 'advancedFields' => $advancedFields]),
+            'hyper',
+        );
     }
 }
