@@ -1240,8 +1240,8 @@ class ContentMigrationService extends Component
         }
 
         if (in_array($type, ['email', 'tel', 'url'], true)) {
-            $linkTypeClass = \craft\fields\Link::types()[$type] ?? null;
-            $linkType = $linkTypeClass ? new $linkTypeClass($targetField->typeSettings[$type] ?? []) : null;
+            // `Link::types()` is private before Craft 5.9.5.
+            $linkType = $targetField->getLinkTypes()[$type] ?? null;
             $value = $payload['value'] ?? null;
             $error = null;
             $normalized = is_scalar($value) && $linkType ? $linkType->normalizeValue((string)$value) : '';
