@@ -1,12 +1,13 @@
 {
   "name": "luremo/craft-link-migrator",
-  "description": "Staged migration plugin for moving Verbb Hyper fields and content to Craft's native Link field with audit, prepare, content, and finalize workflows.",
+  "description": "Move Hyper and Typed Link fields to Craft's own Link field with one guided command.",
   "type": "craft-plugin",
   "keywords": [
     "craftcms",
     "craft-plugin",
     "migration",
     "hyper",
+    "typed-link",
     "link",
     "cli"
   ],
@@ -48,7 +49,7 @@
   "extra": {
     "name": "Link Migrator",
     "handle": "link-migrator",
-    "description": "Staged migration plugin for moving Verbb Hyper fields and content to Craft's native Link field safely.",
+    "description": "Move Hyper and Typed Link fields to Craft's own Link field with one guided command.",
     "class": "luremo\\linkmigrator\\LinkMigrator",
     "schemaVersion": "1.2.0",
     "developer": "Luremo",
