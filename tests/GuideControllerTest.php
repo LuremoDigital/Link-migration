@@ -25,7 +25,7 @@ final class GuideControllerTest extends TestCase
     #[DataProvider('revisionWarnings')]
     public function testAdvisesToPruneOnlyIfNothingElseHelps(string $warning, bool $isAdvised, bool $isTrashed = false): void
     {
-        $trashAdvice = 'Delete that item permanently from the trash';
+        $trashAdvice = 'back up the database and delete it permanently from the trash';
         $revision = $this->createStub(Entry::class);
         $revision->method('getIsRevision')->willReturn(true);
         $revision->method('getUiLabel')->willReturn('Our launch');
