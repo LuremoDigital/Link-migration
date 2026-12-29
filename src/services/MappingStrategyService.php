@@ -32,6 +32,7 @@ class MappingStrategyService extends Component
     private const OPTIONAL_TYPE_MAP = [
         'hyper' => ['product' => 'product', 'sms' => 'sms'],
         'typed-link' => ['craftcommerce-product' => 'product'],
+        'linkit' => ['product' => 'product'],
     ];
 
     public static function supportsLegacyTargetField(string $linkClass = Link::class): bool
@@ -210,6 +211,11 @@ class MappingStrategyService extends Component
                     $unmapped[] = $setting;
                 }
             }
+        }
+
+        if (isset($typeSettings['product'])) {
+            // The name that Typed Link has for this type.
+            $typeSettings['craftCommerce-product'] = $typeSettings['product'];
         }
 
         $this->mapTypedLinkSettings($decision, [

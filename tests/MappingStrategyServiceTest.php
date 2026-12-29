@@ -100,7 +100,7 @@ final class MappingStrategyServiceTest extends TestCase
 
     public function testMapsProductLinksWhenCommerceHasTheType(): void
     {
-        foreach (['hyper' => 'product', 'typed-link' => 'craftcommerce-product'] as $sourceKind => $type) {
+        foreach (['hyper' => 'product', 'typed-link' => 'craftcommerce-product', 'linkit' => 'product'] as $sourceKind => $type) {
             $decision = $this->service()->decide([], ['url', $type], false, [], $sourceKind, [], ['product' => true]);
             self::assertSame(['url', 'product'], $decision->craftLinkTypes, $sourceKind);
             self::assertSame(MappingDecision::STATUS_SUPPORTED, $decision->status, $sourceKind);
@@ -137,6 +137,23 @@ final class MappingStrategyServiceTest extends TestCase
         $stale = $decide(['productType:removed']);
         self::assertSame(MappingDecision::STATUS_UNSUPPORTED, $stale->status);
         self::assertStringContainsString('no longer exist', $stale->unsupportedReasons[0]);
+    }
+
+    public function testKeepsLinkitProductSourceRestrictions(): void
+    {
+        $decide = fn(mixed $sources): MappingDecision => $this->service()->decide(
+            ['types' => ['presseddigital\\linkit\\models\\Product' => ['enabled' => '1', 'sources' => $sources]]],
+            ['product'],
+            false,
+            [],
+            'linkit',
+            ['product' => ['*', 'productType:mugs']],
+            ['product' => true],
+        );
+
+        self::assertSame(['sources' => ['productType:mugs']], $decide(['productType:mugs'])->typeSettings['product']);
+        self::assertSame(['sources' => '*'], $decide('*')->typeSettings['product']);
+        self::assertSame(MappingDecision::STATUS_UNSUPPORTED, $decide(['productType:removed'])->status);
     }
 
     public function testReportsHyperProductSourceRestrictions(): void

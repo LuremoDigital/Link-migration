@@ -697,6 +697,11 @@ final class ContentMigrationServiceTest extends TestCase
             }
         }
 
+        // A Linkit link points to the site of its own entry.
+        $linkit = (new \ReflectionMethod(ContentMigrationService::class, 'convertLinkitValue'))
+            ->invoke($service, ['type' => 'presseddigital\\linkit\\models\\Product', 'value' => '15', 'customText' => 'Buy'], 2, false);
+        self::assertSame($conversion['payload'], $linkit['payload']);
+
         $isCurrent = new \ReflectionMethod(ContentMigrationService::class, 'migratedTargetIsCurrent');
         $field = new Link(['handle' => 'ctaNative', 'types' => ['product'], 'showLabelField' => true]);
         foreach (['{product:15@2:url}' => true, '{product:15@1:url}' => false, '{product:16@2:url}' => false] as $stored => $expected) {

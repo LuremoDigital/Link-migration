@@ -1641,9 +1641,11 @@ class ContentMigrationService extends Component
 
         if (in_array($type, MappingStrategyService::LINKIT_SOCIAL_TYPES, true)) {
             $type = 'url';
+        } elseif ($type === 'product' && MappingStrategyService::supportsLinkType('product')) {
+            $type = 'craftcommerce-product';
         }
 
-        if (!in_array($type, ['asset', 'category', 'email', 'entry', 'phone', 'url'], true)) {
+        if (!in_array($type, ['asset', 'category', 'craftcommerce-product', 'email', 'entry', 'phone', 'url'], true)) {
             $warning = sprintf('Unsupported Linkit link type for content migration: %s', $type ?: 'unknown');
         } elseif ($type === 'url' && str_starts_with($linkValue, '@')) {
             $warning = 'The link starts with an alias, such as `@web`, and Craft links cannot hold aliases. Replace it with a full address or a path. Then run the content migration again.';
