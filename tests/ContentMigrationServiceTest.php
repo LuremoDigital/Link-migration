@@ -710,6 +710,20 @@ final class ContentMigrationServiceTest extends TestCase
         }
     }
 
+    public function testThirdPartyProductIsNotACommerceProduct(): void
+    {
+        $this->changeLinkTypes(['product' => ProductLinkTypeFixture::class]);
+        $product = $this->createStub(\craft\elements\Entry::class);
+        $product->method('getCanonicalId')->willReturn(42);
+        $product->siteId = 1;
+        $method = new \ReflectionMethod(ContentMigrationService::class, 'convertHyperValue');
+        $types = [['handle' => 'product', 'type' => 'acme\\links\\Product']];
+        foreach ([['type' => 'acme\\links\\Product'], ['linkTypeHandle' => 'product']] as $link) {
+            $result = $method->invoke(new ContentMigrationService(), $link + ['linkValue' => 42, 'element' => $product], 1, $types);
+            self::assertSame('unsupported', $result['status']);
+        }
+    }
+
     public function testHyperProductLinkBecomesAUrlWithAWarningWithoutTheType(): void
     {
         $this->changeLinkTypes(['product' => null]);

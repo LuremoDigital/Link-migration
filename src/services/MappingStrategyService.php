@@ -35,6 +35,18 @@ class MappingStrategyService extends Component
         'linkit' => ['product' => 'product'],
     ];
 
+    public static function hyperType(string $type): string
+    {
+        $class = strtolower(ltrim($type, '\\'));
+        $name = preg_replace('/^.*\\\\/', '', $class);
+        // Only Hyper's own Product uses Commerce IDs. Older links can store the short name.
+        if ($name === 'product' && !in_array($class, ['product', 'verbb\\hyper\\links\\product'], true)) {
+            return $type;
+        }
+
+        return $name;
+    }
+
     public static function supportsLegacyTargetField(string $linkClass = Link::class): bool
     {
         return property_exists($linkClass, 'showTargetField');
