@@ -156,7 +156,7 @@ Other attributes, and values that Craft would change, such as the class `md:flex
 - Limits on which sections, volumes or category groups can be chosen are kept. If none of the chosen ones exist anymore, the field is refused. Choose them again in the field settings first.
 - `custom` links may use relative URLs, anchors and custom schemes only if the source field had validation turned off for that type and your Craft version has the setting.
 - The settings that make a custom text required or limit its length have no native equivalent. The audit reports them.
-- A field that allows a type without a native equivalent, such as `site`, `user` or a Commerce type, is refused as a whole.
+- If a field also allows a type without a native equivalent, such as `site`, `user` or a Commerce type, the audit reports it and the native field does not get that type. Links of such a type hold up the field. A field that allows no other types is refused.
 
 ## Template changes
 

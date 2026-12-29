@@ -17,6 +17,7 @@ class MappingStrategyService extends Component
         'tel' => 'tel',
         'url' => 'url',
     ];
+    public const TYPED_LINK_TYPE_MAP = self::TYPE_MAP + ['custom' => 'url'];
 
     public static function supportsLegacyTargetField(string $linkClass = Link::class): bool
     {
@@ -61,16 +62,12 @@ class MappingStrategyService extends Component
             $decision->warnings[] = "$sourceLabel field does not list enabled link types; using Craft Link defaults.";
         }
 
+        $typeMap = $sourceKind === 'typed-link' ? self::TYPED_LINK_TYPE_MAP : self::TYPE_MAP;
         foreach ($linkTypes as $type) {
             $normalized = strtolower((string)$type);
 
-            if ($sourceKind === 'typed-link' && $normalized === 'custom') {
-                $decision->craftLinkTypes[] = 'url';
-                continue;
-            }
-
-            if (isset(self::TYPE_MAP[$normalized])) {
-                $decision->craftLinkTypes[] = self::TYPE_MAP[$normalized];
+            if (isset($typeMap[$normalized])) {
+                $decision->craftLinkTypes[] = $typeMap[$normalized];
                 continue;
             }
 
@@ -84,6 +81,12 @@ class MappingStrategyService extends Component
 
         $decision->craftLinkTypes = array_values(array_unique($decision->craftLinkTypes));
 
+        // The content migration holds up the field if it finds a link of such a type.
+        if ($sourceKind === 'typed-link' && $decision->craftLinkTypes !== []) {
+            array_push($decision->warnings, ...$decision->unsupportedReasons);
+            $decision->unsupportedReasons = [];
+        }
+
         if (!empty($fieldLayouts)) {
             $decision->warnings[] = 'Custom field layouts on Hyper link types are not migrated to native Link.';
             $decision->lossyAttributes[] = 'customFields';
@@ -91,7 +94,7 @@ class MappingStrategyService extends Component
         }
 
         if (($settings['enableAllLinkTypes'] ?? false) === true) {
-            $decision->warnings[] = 'Hyper field uses broad link-type allowances; verify the generated Link field settings.';
+            $decision->warnings[] = "$sourceLabel field uses broad link-type allowances; verify the generated Link field settings.";
         }
 
         if ($sourceKind === 'typed-link') {
@@ -140,9 +143,8 @@ class MappingStrategyService extends Component
         $advancedSupported = $capabilities['advancedFields'] ?? true;
         $allTypeSettings = (array)($settings['typeSettings'] ?? []);
         $customSettings = (array)($allTypeSettings['custom'] ?? []);
-        $customEnabled = array_key_exists('enabled', $customSettings)
-            ? $customSettings['enabled'] === true
-            : ($settings['enableAllLinkTypes'] ?? false) === true;
+        $customEnabled = ($settings['enableAllLinkTypes'] ?? false) === true
+            || ($customSettings['enabled'] ?? false) === true;
         if (
             $customEnabled &&
             !empty($customSettings['disableValidation']) &&
