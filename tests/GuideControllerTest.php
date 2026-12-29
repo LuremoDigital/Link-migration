@@ -83,6 +83,10 @@ final class GuideControllerTest extends TestCase
             'missing element' => [ContentMigrationService::MISSING_ELEMENT_WARNING, true],
             'solved by an update of Craft' => [ContentMigrationService::SMS_WARNING, false],
             'solved by an update of Commerce' => [ContentMigrationService::PRODUCT_AS_URL_WARNING, false],
+            'Typed Link product' => [sprintf(ContentMigrationService::TYPE_WARNING, 'Typed Link', 'craftcommerce-product'), false],
+            'Linkit product' => [sprintf(ContentMigrationService::TYPE_WARNING, 'Linkit link', 'product'), false],
+            'Hyper product with an address' => [sprintf(ContentMigrationService::TYPE_AS_URL_WARNING, 'product'), false],
+            'product of another plugin' => [sprintf(ContentMigrationService::TYPE_WARNING, 'Linkit link', 'acme\\links\\product'), true],
             'solved by turning the type on' => ['Typed Link could not load the stored "email" link. Restore its type or replace the link before migrating.', false],
         ];
     }

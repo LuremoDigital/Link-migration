@@ -619,6 +619,10 @@ class GuideController extends Controller
                     $revisions[] = $this->describe($element);
                     $this->revisionIds[] = (int)$item['elementId'];
                     foreach ($item['warnings'] ?? [] as $warning) {
+                        // An update of Commerce solves this one.
+                        if (preg_match('/[ "](?:craftcommerce-)?product(?:"|$)/', $warning)) {
+                            continue;
+                        }
                         foreach (self::REVISION_WARNINGS as $template) {
                             $this->isBlockedByRevision = $this->isBlockedByRevision || AgentPromptService::isMessage($warning, $template);
                         }
@@ -638,7 +642,7 @@ class GuideController extends Controller
         }
 
         if ($this->isBlockedByRevision) {
-            $this->line("\n  A revision cannot be edited. Fix errors and retry first. If a link in an old revision still blocks migration and you can discard all old revisions, back up the database before running `php craft utils/prune-revisions --max-revisions=0`.");
+            $this->line("\n  A revision cannot be edited. Solve everything else first, such as errors, field settings and updates of Craft or Commerce, and retry. If a link in an old revision still blocks migration and you can discard all old revisions, back up the database before running `php craft utils/prune-revisions --max-revisions=0`.");
         }
         $this->line('');
         return $problems;

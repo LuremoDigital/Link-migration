@@ -275,7 +275,7 @@ class AgentPromptService extends Component
                 '',
                 '### Old revisions',
                 '',
-                'Fix errors and retry first. If a link in an old revision still blocks migration, explain the remaining problem to the person. As a last resort, `php craft utils/prune-revisions --max-revisions=0` deletes ALL old revisions across the site. That loses data, so ask first. Preview with `--dry-run=1`. Only proceed at the end with explicit approval and a fresh database backup.',
+                'Solve everything else first, such as errors, field settings and updates of Craft or Commerce, and retry. If a link in an old revision still blocks migration, explain the remaining problem to the person. As a last resort, `php craft utils/prune-revisions --max-revisions=0` deletes ALL old revisions across the site. That loses data, so ask first. Preview with `--dry-run=1`. Only proceed at the end with explicit approval and a fresh database backup.',
             );
         }
 
