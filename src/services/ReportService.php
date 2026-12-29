@@ -16,10 +16,7 @@ class ReportService extends Component
     public function beginRun(string $action, bool $dryRun, bool $verbose): MigrationReport
     {
         $runId = gmdate('Ymd-His') . '-' . bin2hex(random_bytes(4));
-        $baseDir = Craft::getAlias('@storage/runtime/link-migrator');
-        if (!is_dir($baseDir) && !mkdir($baseDir, 0775, true) && !is_dir($baseDir)) {
-            throw new \RuntimeException(sprintf('Could not create report directory: %s', $baseDir));
-        }
+        $baseDir = $this->directory();
 
         return new MigrationReport([
             'runId' => $runId,
@@ -29,6 +26,16 @@ class ReportService extends Component
             'reportPath' => $baseDir . DIRECTORY_SEPARATOR . $runId . '-' . $action . '.log',
             'jsonPath' => $baseDir . DIRECTORY_SEPARATOR . $runId . '-' . $action . '.json',
         ]);
+    }
+
+    public function directory(): string
+    {
+        $directory = Craft::getAlias('@storage/runtime/link-migrator');
+        if (!is_dir($directory) && !mkdir($directory, 0775, true) && !is_dir($directory)) {
+            throw new \RuntimeException(sprintf('Could not create report directory: %s', $directory));
+        }
+
+        return $directory;
     }
 
     public function writeAudit(MigrationReport $report, AuditResult $audit, Controller $controller): void

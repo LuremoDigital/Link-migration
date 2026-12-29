@@ -72,7 +72,7 @@ The *source field* is your Hyper, Typed Link or Linkit field. The *native field*
 
 1. **Check.** The guide lists your link fields and says what each one needs.
 2. **Add the native fields.** Each source field gets a native field next to it. Editors keep using the source field for now.
-3. **Copy the content.** The guide copies the links and reads each copy back to check it. It lists the links that need your attention, and where to find them.
+3. **Copy the content.** The guide copies the links and reads each copy back to check it. It lists the links that need your attention, and where to find them. A [coding agent](#let-a-coding-agent-do-it) can help you fix them.
 4. **Check your templates.** The guide lists the lines that use something a native link does not have, and what to write instead.
 5. **Switch over.** The source fields leave the entry forms. The native fields take over their handles.
 
@@ -128,11 +128,23 @@ URL, entry, asset, category, Commerce product, email, phone and SMS links move w
 
 “Holds up” means that the field cannot be switched over until you fix the link and run the guide again. Your other fields can go ahead.
 
-If the link is in an old revision, you cannot edit it. If you do not need any of your old revisions, back up the database and delete them all:
+If the link is in an old revision, you cannot edit it. Fix save errors and field settings first, then retry the copy. Only if the old content still blocks migration and you can discard **all** old revisions, back up the database and preview the command with `--dry-run=1` before deleting them:
 
 ```bash
 php craft utils/prune-revisions --max-revisions=0
 ```
+
+### Let a coding agent do it
+
+If something needs manual work, the guide writes a prompt for a coding agent, such as Claude Code or Cursor. It covers what the guide found in that run: links that hold up their field, template lines, fields that are skipped, and errors. Open the agent in your project and paste the line that the guide shows:
+
+```text
+Read storage/runtime/link-migrator/agent-prompt.md and follow it.
+```
+
+- Let it work in a local copy of your site. If the guide ran on staging or production, copy the prompt and the report to your local copy first, together with that database.
+- The agent reads content of your site, such as titles and links. The prompt itself has none of that content.
+- The prompt tells the agent to ask you before it deletes anything, and to leave the switch-over to you. An agent can make mistakes, so check its changes. Then run `php craft link-migrator` again.
 
 ## Change your templates
 

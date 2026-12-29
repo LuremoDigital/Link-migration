@@ -49,6 +49,8 @@ These cases need your attention first:
 - Linkit links that start with an alias, such as `@web`, need a full address or a path first.
 - Hyper links with something in their custom fields, or with attributes such as `data-track`, need a change before their field can be switched over.
 
+When something needs manual work, the guide also writes a prompt for a coding agent, such as Claude Code or Cursor. The agent then works on the links and templates in a local copy of your site. You check the result and switch over.
+
 The scan of your templates cannot find everything. Test your pages and GraphQL queries as well.
 
 ## Staging and production

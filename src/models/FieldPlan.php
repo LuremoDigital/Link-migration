@@ -30,4 +30,22 @@ class FieldPlan extends Model
     public FieldAudit $field;
     public string $step;
     public ?string $targetHandle = null;
+
+    public function description(): string
+    {
+        return match ($this->step) {
+            self::STEP_UNUSED => 'not in any field layout, nothing to migrate',
+            self::STEP_UNSUPPORTED => 'cannot be migrated. ' . implode(' ', $this->field->mapping->unsupportedReasons),
+            self::STEP_PREPARE => $this->targetHandle === null
+                ? 'needs a native field'
+                : "native field {$this->targetHandle} is not in every field layout, or not in the project config",
+            self::STEP_ADOPT => 'native field was deployed, content not copied yet',
+            self::STEP_WAIT => 'native field is missing here',
+            self::STEP_TOO_EARLY => 'too early, content was not copied',
+            self::STEP_MISSING => 'switched over, but its native field is not in any field layout anymore',
+            self::STEP_CONTENT => 'content has to be copied',
+            self::STEP_FINALIZE => 'content is copied, ready to switch over',
+            self::STEP_DONE => 'done',
+        };
+    }
 }
