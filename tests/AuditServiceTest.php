@@ -24,7 +24,7 @@ final class AuditServiceTest extends TestCase
             'customText',
             'getLinkAttributes(',
             'getLink(',
-            'hasElement(',
+            'hasElement',
             'getElement(',
             'linkedUrl',
             'lenz\\linkfield',
@@ -533,6 +533,100 @@ PHP,
 
         self::assertSame('hyper', $method->invoke(new AuditService(), new MissingField(), 'verbb\\hyper\\fields\\HyperField'));
         self::assertNull($method->invoke(new AuditService(), new MissingField(), 'another\\plugin\\Field'));
+    }
+
+    public function testRecognizesALinkitFieldWhileLinkitIsDisabled(): void
+    {
+        $method = new \ReflectionMethod(AuditService::class, 'sourceKind');
+
+        foreach (['presseddigital', 'fruitstudios'] as $vendor) {
+            self::assertSame('linkit', $method->invoke(new AuditService(), new MissingField(), "$vendor\\linkit\\fields\\LinkitField"));
+        }
+    }
+
+    public function testLinkitTypeExtractionFollowsTheTypeSwitches(): void
+    {
+        $method = new \ReflectionMethod(AuditService::class, 'extractLinkTypes');
+
+        // The settings form stores `1` for a type that is on, and an empty string for one that is off.
+        self::assertSame(['url', 'linkedin', 'entry', 'acme\\links\\Entry'], $method->invoke(new AuditService(), ['types' => [
+            'presseddigital\\linkit\\models\\Email' => ['enabled' => '', 'customLabel' => ''],
+            'presseddigital\\linkit\\models\\Url' => ['enabled' => '1', 'customLabel' => ''],
+            'fruitstudios\\linkit\\models\\LinkedIn' => ['enabled' => 1],
+            'presseddigital\\linkit\\models\\Entry' => ['enabled' => true],
+            'acme\\links\\Entry' => ['enabled' => '1'],
+            'presseddigital\\linkit\\models\\User' => [],
+        ]], 'linkit'));
+        self::assertSame([], $method->invoke(new AuditService(), ['types' => []], 'linkit'));
+    }
+
+    public function testMismatchScannerFindsLinkitApis(): void
+    {
+        $matches = $this->scan([
+            'templates/linkit.twig' => <<<'TWIG'
+{{ entry.cta.link({ class: 'button' }) }}
+{{ entry.cta.typeHandle }}
+{{ entry.cta.getTypeHandle() }}
+{{ entry.cta.available }}
+{{ entry.cta.isAvailable() }}
+{{ entry.cta.targetString }}
+{{ entry.cta.baseLinkAttributes }}
+{{ entry.cta.linkPreview }}
+{{ entry.cta.hasElement }}
+{{ entry.cta.entry.title }}
+{{ entry.cta.getAsset().title }}
+{{ entry.cta.user.name }}
+{{ entry.cta.owner.title }}
+{{ entry.cta.customText }}
+TWIG,
+            'src/Types.php' => <<<'PHP'
+<?php
+use presseddigital\linkit\models\Entry;
+$a = 'presseddigital\\linkit\\models\\Entry';
+$b = \fruitstudios\linkit\models\Entry::class;
+PHP,
+            'templates/portable.twig' => <<<'TWIG'
+{{ entry.cta.link }} {{ entry.cta.link() }} {{ entry.cta.url }} {{ entry.cta.label }} {{ page.entry.title }}
+TWIG,
+        ]);
+
+        $found = array_map(static fn(array $match) => basename($match['file']) . ':' . $match['line'] . ' ' . $match['pattern'], $matches);
+        sort($found, SORT_NATURAL);
+        self::assertSame([
+            'Types.php:2 presseddigital\\linkit',
+            'Types.php:3 presseddigital\\\\linkit',
+            'Types.php:4 fruitstudios\\linkit',
+            'linkit.twig:1 link(',
+            'linkit.twig:2 .typeHandle',
+            'linkit.twig:3 getTypeHandle(',
+            'linkit.twig:4 .available',
+            'linkit.twig:5 isAvailable(',
+            'linkit.twig:6 .targetString',
+            'linkit.twig:7 .baseLinkAttributes',
+            'linkit.twig:8 .linkPreview',
+            'linkit.twig:9 hasElement',
+            'linkit.twig:10 .entry',
+            'linkit.twig:11 getAsset(',
+            'linkit.twig:12 .user',
+            'linkit.twig:13 .owner',
+            'linkit.twig:14 customText',
+        ], $found);
+    }
+
+    public function testMismatchScannerFindsWhereLinkitPrintsAWholeTag(): void
+    {
+        $matches = $this->withFiles([
+            'templates/linkit.twig' => <<<'TWIG'
+{{ entry.cta | raw }}
+{%- set link = entry.cta -%}
+{{- link -}}
+{{ entry.hyper|raw }}
+{{ entry.cta.url }} {{ entry.ctaOther }} {{ entry.cta.link }} {{ link.link }} {{ entry.cta.cta }}
+TWIG,
+        ], static fn() => (new AuditService())->findMismatchReferences(['cta', 'hyper'], ['cta']));
+
+        self::assertSame([1, 3], array_column($matches, 'line'));
+        self::assertSame(['{{ entry.cta.link }}', '{{ link.link }}'], array_column($matches, 'replacement'));
     }
 
     public function testANativeFieldWithTheOldHandleIsNotASourceField(): void

@@ -5,6 +5,7 @@ namespace luremo\linkmigrator\services;
 use craft\base\Component;
 use craft\fields\Link;
 use craft\fields\linktypes\Sms;
+use luremo\linkmigrator\models\FieldAudit;
 use luremo\linkmigrator\models\MappingDecision;
 
 class MappingStrategyService extends Component
@@ -18,6 +19,8 @@ class MappingStrategyService extends Component
         'tel' => 'tel',
         'url' => 'url',
     ];
+    /** Linkit types that hold a full URL. */
+    public const LINKIT_SOCIAL_TYPES = ['twitter', 'facebook', 'instagram', 'linkedin'];
 
     /** Native types that not every installation has, with the class that has to provide them. */
     private const OPTIONAL_TYPE_CLASSES = [
@@ -43,6 +46,17 @@ class MappingStrategyService extends Component
         return ((new Link(['types' => [$type]]))->getLinkTypes()[$type] ?? null) instanceof $class;
     }
 
+    /**
+     * The short name of a link type that comes with Linkit, or the whole class name of any other type:
+     * a type of another plugin can have the same short name.
+     */
+    public static function linkitType(string $class): string
+    {
+        return preg_match('/^(?:presseddigital|fruitstudios)\\\\linkit\\\\models\\\\(\w+)$/i', $class, $matches) === 1
+            ? strtolower($matches[1])
+            : $class;
+    }
+
     public function decide(
         array $settings,
         array $linkTypes,
@@ -55,7 +69,7 @@ class MappingStrategyService extends Component
     {
         $decision = new MappingDecision();
 
-        $sourceLabel = $sourceKind === 'typed-link' ? 'Typed Link' : 'Hyper';
+        $sourceLabel = FieldAudit::SOURCE_LABELS[$sourceKind];
 
         if ($multi) {
             $decision->status = MappingDecision::STATUS_UNSUPPORTED;
@@ -71,7 +85,7 @@ class MappingStrategyService extends Component
             }
 
             $typesConfigured = array_key_exists('linkTypes', $settings) || array_key_exists('types', $settings);
-            if ($typesConfigured && empty($settings['enableAllLinkTypes'])) {
+            if ($sourceKind === 'linkit' || ($typesConfigured && empty($settings['enableAllLinkTypes']))) {
                 $decision->status = MappingDecision::STATUS_UNSUPPORTED;
                 $decision->unsupportedReasons[] = "$sourceLabel field has no enabled link types.";
                 return $decision;
@@ -85,6 +99,11 @@ class MappingStrategyService extends Component
             $normalized = strtolower((string)$type);
 
             if ($sourceKind === 'typed-link' && $normalized === 'custom') {
+                $decision->craftLinkTypes[] = 'url';
+                continue;
+            }
+
+            if ($sourceKind === 'linkit' && in_array($normalized, self::LINKIT_SOCIAL_TYPES, true)) {
                 $decision->craftLinkTypes[] = 'url';
                 continue;
             }
@@ -111,7 +130,7 @@ class MappingStrategyService extends Component
         $decision->craftLinkTypes = array_values(array_unique($decision->craftLinkTypes));
 
         // The content migration holds up the field if it finds a link of such a type.
-        if ($sourceKind === 'typed-link' && $decision->craftLinkTypes !== []) {
+        if ($sourceKind !== 'hyper' && $decision->craftLinkTypes !== []) {
             array_push($decision->warnings, ...$decision->unsupportedReasons);
             $decision->unsupportedReasons = [];
         }
@@ -128,6 +147,8 @@ class MappingStrategyService extends Component
 
         if ($sourceKind === 'typed-link') {
             $this->mapTypedLinkSettings($decision, $settings, $availableSources, $capabilities);
+        } elseif ($sourceKind === 'linkit') {
+            $this->mapLinkitSettings($decision, $settings, $availableSources, $capabilities);
         } else {
             foreach ((array)($settings['linkTypes'] ?? []) as $linkType) {
                 if (
@@ -155,7 +176,7 @@ class MappingStrategyService extends Component
         }
 
         if ($decision->unsupportedReasons !== []) {
-            $decision->status = $sourceKind === 'typed-link' || $decision->craftLinkTypes === []
+            $decision->status = $sourceKind !== 'hyper' || $decision->craftLinkTypes === []
                 ? MappingDecision::STATUS_UNSUPPORTED
                 : MappingDecision::STATUS_PARTIAL;
         } elseif ($decision->warnings !== []) {
@@ -167,17 +188,84 @@ class MappingStrategyService extends Component
         return $decision;
     }
 
-    private function mapTypedLinkSettings(
+    private function mapLinkitSettings(
         MappingDecision $decision,
         array $settings,
         array $availableSources,
         array $capabilities
     ): void {
+        $typeSettings = [];
+        $unmapped = [];
+        foreach ((array)($settings['types'] ?? []) as $class => $type) {
+            $type = (array)$type;
+            // Linkit stores the switch as `1` or an empty string.
+            if (empty($type['enabled'])) {
+                continue;
+            }
+
+            // Like Linkit, allow all sources if the setting is missing.
+            $typeSettings[self::linkitType((string)$class)] = [...$type, 'sources' => $type['sources'] ?? '*'];
+            foreach (['customLabel', 'customPlaceholder', 'customSelectionLabel'] as $setting) {
+                if (trim((string)($type[$setting] ?? '')) !== '') {
+                    $unmapped[] = $setting;
+                }
+            }
+        }
+
+        $this->mapTypedLinkSettings($decision, [
+            'allowCustomText' => !empty($settings['allowCustomText']),
+            'defaultText' => $settings['defaultText'] ?? '',
+            'allowTarget' => !empty($settings['allowTarget']),
+            // Linkit always adds this to links that open in a new tab.
+            'autoNoReferrer' => true,
+            'enableTitle' => false,
+            'enableAriaLabel' => false,
+            'typeSettings' => $typeSettings,
+        ], $availableSources, $capabilities, 'Linkit');
+
+        $socialTypes = array_intersect(self::LINKIT_SOCIAL_TYPES, array_keys($typeSettings));
+        if ($socialTypes !== []) {
+            $decision->warnings[] = sprintf('These Linkit link types become URL links, which accept any address: %s.', implode(', ', $socialTypes));
+        }
+
+        foreach (array_unique($unmapped) as $setting) {
+            $decision->warnings[] = sprintf('Linkit %s has no equivalent native Link field setting.', $setting);
+            $decision->lossyAttributes[] = $setting;
+        }
+
+        if (!isset($typeSettings['url'])) {
+            return;
+        }
+
+        foreach ([
+            'allowPaths' => 'allowRootRelativeUrls',
+            'allowHash' => 'allowAnchors',
+            'allowMailto' => 'allowCustomSchemes',
+        ] as $setting => $nativeSetting) {
+            if (($typeSettings['url'][$setting] ?? true) && ($capabilities[$nativeSetting] ?? false)) {
+                $decision->typeSettings['url'][$nativeSetting] = true;
+            }
+        }
+        if ($typeSettings['url']['allowAlias'] ?? true) {
+            $decision->warnings[] = 'Linkit URL links can start with an alias, such as `@web`. Craft links cannot, so a link with an alias holds up the field.';
+        }
+        if (($typeSettings['url']['allowMailto'] ?? true) && !($capabilities['allowCustomSchemes'] ?? false)) {
+            $decision->warnings[] = 'Linkit URL links can hold a `mailto:` address. This Craft version cannot store that in a URL link, so such a link holds up the field. Update to Craft 5.7 or later first if you use them.';
+        }
+    }
+
+    private function mapTypedLinkSettings(
+        MappingDecision $decision,
+        array $settings,
+        array $availableSources,
+        array $capabilities,
+        string $sourceLabel = 'Typed Link'
+    ): void {
         $showLabelField = ($settings['allowCustomText'] ?? true) || trim((string)($settings['defaultText'] ?? '')) !== '';
         if ($showLabelField && ($capabilities['showLabelField'] ?? true)) {
             $decision->showLabelField = true;
         } elseif ($showLabelField) {
-            $decision->warnings[] = 'Typed Link custom text is preserved in optional backups; this Craft version cannot show native Link labels.';
+            $decision->warnings[] = "$sourceLabel custom text is preserved in optional backups; this Craft version cannot show native Link labels.";
             $decision->lossyAttributes[] = 'customText';
         }
 
@@ -208,7 +296,7 @@ class MappingStrategyService extends Component
             } elseif ($capabilities['targetField'] ?? false) {
                 $decision->showTargetField = true;
             } else {
-                $decision->warnings[] = 'Typed Link target values are preserved in optional backups; this Craft version cannot store them.';
+                $decision->warnings[] = "$sourceLabel target values are preserved in optional backups; this Craft version cannot store them.";
                 $decision->lossyAttributes[] = 'target';
             }
         }
@@ -217,7 +305,7 @@ class MappingStrategyService extends Component
             if ($advancedSupported) {
                 $decision->advancedFields[] = 'rel';
             } else {
-                $decision->warnings[] = 'Typed Link automatic noreferrer values are preserved in optional backups; this Craft version cannot store them.';
+                $decision->warnings[] = "$sourceLabel automatic noreferrer values are preserved in optional backups; this Craft version cannot store them.";
                 $decision->lossyAttributes[] = 'autoNoReferrer';
             }
         }
@@ -272,7 +360,8 @@ class MappingStrategyService extends Component
             $validSources = array_values(array_intersect($sources, $availableSources[$type] ?? []));
             if ($validSources === []) {
                 $decision->unsupportedReasons[] = sprintf(
-                    'Typed Link %s source restrictions no longer exist in this Craft installation; refusing to broaden access.',
+                    '%s %s source restrictions no longer exist in this Craft installation; refusing to broaden access.',
+                    $sourceLabel,
                     $type
                 );
                 continue;
@@ -280,7 +369,8 @@ class MappingStrategyService extends Component
 
             if (count($validSources) !== count($sources)) {
                 $decision->warnings[] = sprintf(
-                    'Typed Link %s source restrictions were narrowed to sources that still exist in this Craft installation.',
+                    '%s %s source restrictions were narrowed to sources that still exist in this Craft installation.',
+                    $sourceLabel,
                     $type
                 );
             }

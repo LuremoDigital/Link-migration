@@ -38,7 +38,7 @@ class AuditService extends Component
         [
             'pattern' => 'customText',
             'replacement' => 'label',
-            'reason' => 'Typed Link `customText` maps to Craft LinkData `label`.',
+            'reason' => 'The source `customText` maps to Craft LinkData `label`.',
             'sourceScoped' => true,
         ],
         [
@@ -64,8 +64,64 @@ class AuditService extends Component
         [
             'pattern' => 'getLink(',
             'replacement' => '.link; rewrite calls that pass text or attributes',
-            'reason' => 'Craft LinkData can render a link, but it does not accept Typed Link or Hyper text/attribute arguments.',
+            'reason' => 'Craft LinkData can render a link, but it does not accept the text/attribute arguments of the source plugin.',
             'argumentsOnly' => true,
+            'sourceScoped' => true,
+        ],
+        [
+            'pattern' => 'link(',
+            'replacement' => '.link; rewrite calls that pass attributes, for example with `tag(\'a\', {...})`',
+            'reason' => 'Craft LinkData ignores the attributes that Linkit accepts here.',
+            'argumentsOnly' => true,
+            'sourceScoped' => true,
+        ],
+        [
+            'pattern' => 'getLinkPreview(',
+            'replacement' => '.link',
+            'reason' => 'Craft LinkData does not provide Linkit’s link preview.',
+            'aliases' => ['.linkPreview'],
+            'sourceScoped' => true,
+        ],
+        [
+            'pattern' => 'getBaseLinkAttributes(',
+            'replacement' => '.attributes (Craft 5.9+), which also holds the `href`, or .target and .rel',
+            'reason' => 'Craft LinkData does not provide Linkit’s base link attributes.',
+            'aliases' => ['.baseLinkAttributes'],
+            'sourceScoped' => true,
+        ],
+        [
+            'pattern' => 'getTargetString(',
+            'replacement' => '.target, which is empty instead of `_self` for links in the same tab',
+            'reason' => 'Craft LinkData does not provide Linkit’s target string.',
+            'aliases' => ['.targetString'],
+            'sourceScoped' => true,
+        ],
+        [
+            'pattern' => 'getTypeHandle(',
+            'replacement' => '.type, which is `tel` for phone links and `url` for social links',
+            'reason' => 'Craft LinkData exposes its short type handle through `.type`.',
+            'aliases' => ['.typeHandle'],
+            'sourceScoped' => true,
+        ],
+        [
+            'pattern' => 'isAvailable(',
+            'replacement' => '.url, and check .element.status if links to disabled elements must stay hidden',
+            'reason' => 'Craft LinkData does not provide Linkit’s availability check, and also renders links to disabled elements.',
+            'aliases' => ['.available'],
+            'sourceScoped' => true,
+        ],
+        [
+            'pattern' => 'getEntry(',
+            'replacement' => '.element',
+            'reason' => 'Craft LinkData has one property for the linked element, whatever its type.',
+            'aliases' => ['.entry', 'getAsset(', '.asset', 'getCategory(', '.category', 'getUser(', '.user', 'getProduct(', '.product'],
+            'sourceScoped' => true,
+        ],
+        [
+            'pattern' => 'getOwner(',
+            'replacement' => 'use the owner element itself',
+            'reason' => 'Craft LinkData does not expose the element that Linkit gives as the owner of the link.',
+            'aliases' => ['.owner'],
             'sourceScoped' => true,
         ],
         [
@@ -88,7 +144,7 @@ class AuditService extends Component
             'sourceScoped' => true,
         ],
         [
-            'pattern' => 'hasElement(',
+            'pattern' => 'hasElement',
             'replacement' => 'if link.element',
             'reason' => 'Craft LinkData does not provide `hasElement()`; check `.element` directly.',
             'sourceScoped' => true,
@@ -277,6 +333,18 @@ class AuditService extends Component
             'replacement' => 'Craft LinkData APIs',
             'reason' => 'Legacy Typed Link plugin references must be rewritten for Craft LinkData.',
         ],
+        [
+            'pattern' => 'presseddigital\\linkit',
+            'replacement' => 'craft\\fields\\data\\LinkData, or its `.type` for type checks',
+            'reason' => 'Linkit class references must be rewritten for Craft LinkData.',
+            'aliases' => ['fruitstudios\\linkit'],
+        ],
+        [
+            'pattern' => 'presseddigital\\\\linkit',
+            'replacement' => 'craft\\fields\\data\\LinkData, or its `.type` for type checks',
+            'reason' => 'Escaped Linkit class references must be rewritten for Craft LinkData.',
+            'aliases' => ['fruitstudios\\\\linkit'],
+        ],
     ];
 
     public function buildAudit(?string $fieldHandle = null): AuditResult
@@ -340,12 +408,12 @@ class AuditService extends Component
                     $multi,
                     $fieldLayouts,
                     $sourceKind,
-                    $sourceKind === 'typed-link' ? $this->availableTypedLinkSources() : [],
+                    $sourceKind !== 'hyper' ? $this->availableTypedLinkSources() : [],
                     $this->nativeLinkCapabilities(),
                 );
             if (!$sourcePluginAvailable) {
                 $audit->mapping->status = MappingDecision::STATUS_UNSUPPORTED;
-                $audit->mapping->unsupportedReasons[] = ($sourceKind === 'typed-link' ? 'Typed Link Field' : 'Hyper') . ' is not installed and enabled, so its values cannot be hydrated for migration.';
+                $audit->mapping->unsupportedReasons[] = FieldAudit::PLUGIN_NAMES[$sourceKind] . ' is not installed and enabled, so its values cannot be hydrated for migration.';
             }
             foreach ($this->layoutHandles($audit->containers, $audit->uid) as $handles) {
                 array_push($audit->layoutHandles, ...$handles);
@@ -373,7 +441,7 @@ class AuditService extends Component
         $result->codeReferences = $this->findCodeReferences();
         $result->mismatchReferences = $this->findMismatchReferences(array_values(array_unique(array_merge(
             ...array_map(static fn(FieldAudit $field) => $field->templateHandles(), $result->fields),
-        ))));
+        ))), $this->linkitHandles($result->fields));
         $result->notes = [
             'Source plugins must remain installed and enabled during content migration so existing field values can still be hydrated.',
             'Content migration should be rerun in each environment because content is environment-specific.',
@@ -420,6 +488,13 @@ class AuditService extends Component
     {
         if ($this->isTypedLinkType($storedType) || $this->isTypedLinkType($field::class)) {
             return 'typed-link';
+        }
+
+        if (array_intersect([$storedType, $field::class], [
+            'presseddigital\\linkit\\fields\\LinkitField',
+            'fruitstudios\\linkit\\fields\\LinkitField',
+        ]) !== []) {
+            return 'linkit';
         }
 
         return (
@@ -470,6 +545,13 @@ class AuditService extends Component
             }
 
             return array_values(array_unique(array_filter($types)));
+        }
+
+        if ($sourceKind === 'linkit') {
+            // Linkit stores the switch of each type as `1` or an empty string.
+            $enabled = array_filter((array)($settings['types'] ?? []), static fn($type) => !empty(((array)$type)['enabled']));
+
+            return array_map(MappingStrategyService::linkitType(...), array_keys($enabled));
         }
 
         $types = $settings['linkTypes'] ?? $settings['types'] ?? [];
@@ -631,6 +713,7 @@ class AuditService extends Component
             'getElement(',
             'hasElement(',
             'Hyper',
+            'linkit',
         ];
 
         $references = [];
@@ -723,7 +806,23 @@ class AuditService extends Component
         return $references;
     }
 
-    public function findMismatchReferences(array $sourceFieldHandles = []): array
+    /**
+     * @param FieldAudit[] $fields
+     * @return string[] The handles that templates can reach the Linkit fields by
+     */
+    public function linkitHandles(array $fields): array
+    {
+        return array_values(array_unique(array_merge(...array_map(
+            static fn(FieldAudit $field) => $field->sourceKind === 'linkit' ? $field->templateHandles() : [],
+            $fields,
+        ))));
+    }
+
+    /**
+     * @param string[] $sourceFieldHandles
+     * @param string[] $linkitHandles Those of them that belong to a Linkit field
+     */
+    public function findMismatchReferences(array $sourceFieldHandles = [], array $linkitHandles = []): array
     {
         $matches = [];
 
@@ -737,6 +836,7 @@ class AuditService extends Component
                 strtolower($fileInfo->getExtension()) === 'php',
             );
             $sourceReferences = $this->sourceReferencesByLine($scanContents, $sourceFieldHandles);
+            $linkitReferences = $this->sourceReferencesByLine($scanContents, $linkitHandles);
 
             foreach ($scanContents as $lineNumber => $line) {
                 foreach (self::MISMATCH_PATTERNS as $mismatch) {
@@ -755,6 +855,24 @@ class AuditService extends Component
                             'snippet' => trim($contents[$lineNumber]),
                         ];
                     }
+                }
+
+                if ($linkitHandles === []) {
+                    continue;
+                }
+                $quote = static fn(array $names) => implode('|', array_map(static fn(string $name) => preg_quote($name, '/'), $names));
+                $names = $quote($linkitReferences[$lineNumber]['initial']);
+                // Such as `{{ entry.ctaLink|raw }}`, or a variable that holds the link. Not `{{ entry.ctaLink.link }}`.
+                $link = "(?:(?!(?:$names)\\.)\\w+\\.)*(?:{$quote($linkitHandles)})|(?:$names)";
+                if (preg_match("/\\{\\{-?\\s*($link)\\s*(?:\\|\\s*raw\\s*)?-?\\}\\}/", $line, $output) === 1) {
+                    $matches[] = [
+                        'file' => $fileInfo->getPathname(),
+                        'line' => $lineNumber + 1,
+                        'pattern' => $output[0],
+                        'replacement' => "{{ {$output[1]}.link }}",
+                        'reason' => 'Linkit prints a whole `<a>` tag here. Craft LinkData prints only the URL.',
+                        'snippet' => trim($contents[$lineNumber]),
+                    ];
                 }
             }
         }

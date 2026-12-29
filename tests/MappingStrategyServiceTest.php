@@ -397,6 +397,139 @@ final class MappingStrategyServiceTest extends TestCase
         self::assertStringContainsString('no longer exist', $decision->unsupportedReasons[0]);
     }
 
+    public function testMapsALinkitFieldWithDefaultSettings(): void
+    {
+        $decision = $this->decideLinkit(['Email' => ['enabled' => ''], 'Url' => ['enabled' => '1', 'customLabel' => '', 'customPlaceholder' => '']]);
+
+        self::assertSame(MappingDecision::STATUS_PARTIAL, $decision->status);
+        self::assertSame(['url'], $decision->craftLinkTypes);
+        self::assertFalse($decision->showLabelField);
+        self::assertSame([], $decision->advancedFields);
+        self::assertSame(
+            ['allowRootRelativeUrls' => true, 'allowAnchors' => true, 'allowCustomSchemes' => true],
+            $decision->typeSettings['url'],
+        );
+        self::assertCount(1, $decision->warnings);
+        self::assertStringContainsString('`@web`', $decision->warnings[0]);
+    }
+
+    public function testRefusesALinkitFieldWithoutTypesThatCanMove(): void
+    {
+        // A new Linkit field has every type off until someone turns one on.
+        $decision = $this->decideLinkit(['Url' => ['enabled' => ''], 'Entry' => ['enabled' => '', 'sources' => '*']]);
+        self::assertSame(MappingDecision::STATUS_UNSUPPORTED, $decision->status);
+        self::assertSame(['Linkit field has no enabled link types.'], $decision->unsupportedReasons);
+
+        $decision = $this->decideLinkit(['User' => ['enabled' => '1'], 'Product' => ['enabled' => '1']]);
+        self::assertSame(MappingDecision::STATUS_UNSUPPORTED, $decision->status);
+        self::assertCount(2, $decision->unsupportedReasons);
+    }
+
+    public function testMapsAllLinkitTypesAndReportsTheOnesThatCannotMove(): void
+    {
+        $decision = $this->decideLinkit([
+            'Email' => ['enabled' => '1'],
+            'Phone' => ['enabled' => '1', 'customPlaceholder' => 'Number'],
+            'Url' => ['enabled' => '1', 'allowAlias' => '', 'allowHash' => '', 'allowMailto' => '', 'allowPaths' => ''],
+            'Twitter' => ['enabled' => '1'],
+            'Facebook' => ['enabled' => '1'],
+            'Instagram' => ['enabled' => '1'],
+            'LinkedIn' => ['enabled' => '1'],
+            'Entry' => ['enabled' => '1', 'customLabel' => 'Page'],
+            'Category' => ['enabled' => '1', 'sources' => '*', 'customSelectionLabel' => 'Pick'],
+            'Asset' => ['enabled' => '1', 'sources' => '*'],
+            'User' => ['enabled' => '1', 'sources' => '*'],
+        ], ['allowCustomText' => '1', 'allowTarget' => '1']);
+
+        self::assertSame(MappingDecision::STATUS_PARTIAL, $decision->status);
+        self::assertSame(['email', 'tel', 'url', 'entry', 'category', 'asset'], $decision->craftLinkTypes);
+        self::assertSame([], $decision->unsupportedReasons);
+        self::assertTrue($decision->showLabelField);
+        self::assertSame(['target', 'rel'], $decision->advancedFields);
+        self::assertArrayNotHasKey('url', $decision->typeSettings);
+        self::assertSame([
+            'Custom or unsupported Linkit link type "user" requires manual review.',
+            'These Linkit link types become URL links, which accept any address: twitter, facebook, instagram, linkedin.',
+            'Linkit customPlaceholder has no equivalent native Link field setting.',
+            'Linkit customLabel has no equivalent native Link field setting.',
+            'Linkit customSelectionLabel has no equivalent native Link field setting.',
+        ], $decision->warnings);
+    }
+
+    public function testKeepsLinkitSourceRestrictions(): void
+    {
+        $available = ['entry' => ['section:news', 'section:pages']];
+
+        $decision = $this->decideLinkit(['Entry' => ['enabled' => '1', 'sources' => ['section:news']]], [], $available);
+        self::assertSame(['sources' => ['section:news']], $decision->typeSettings['entry']);
+        self::assertSame(MappingDecision::STATUS_SUPPORTED, $decision->status);
+
+        $decision = $this->decideLinkit(['Entry' => ['enabled' => '1', 'sources' => ['section:news', 'section:gone']]], [], $available);
+        self::assertSame(['sources' => ['section:news']], $decision->typeSettings['entry']);
+        self::assertStringContainsString('Linkit entry source restrictions were narrowed', $decision->warnings[0]);
+
+        // Linkit shows all sources if it has no setting for them.
+        $decision = $this->decideLinkit(['Entry' => ['enabled' => '1']], [], $available);
+        self::assertSame(['sources' => '*'], $decision->typeSettings['entry']);
+
+        foreach ([['section:gone'], ''] as $sources) {
+            $decision = $this->decideLinkit(['Entry' => ['enabled' => '1', 'sources' => $sources], 'Url' => ['enabled' => '1']], [], $available);
+            self::assertSame(MappingDecision::STATUS_UNSUPPORTED, $decision->status);
+            self::assertStringContainsString('Linkit entry source restrictions no longer exist', $decision->unsupportedReasons[0]);
+        }
+    }
+
+    public function testOffersALinkitDefaultTextWithoutCustomText(): void
+    {
+        self::assertTrue($this->decideLinkit(['Email' => ['enabled' => '1']], ['defaultText' => 'Read more'])->showLabelField);
+    }
+
+    public function testNamesWhatOlderCraftVersionsCannotStoreForLinkit(): void
+    {
+        $decision = $this->decideLinkit(['Url' => ['enabled' => '1', 'allowAlias' => '']], ['allowTarget' => '1'], [], [
+            'advancedFields' => false,
+            'targetField' => true,
+            'allowRootRelativeUrls' => true,
+            'allowAnchors' => true,
+        ]);
+
+        self::assertTrue($decision->showTargetField);
+        self::assertSame([], $decision->advancedFields);
+        self::assertSame(['allowRootRelativeUrls' => true, 'allowAnchors' => true], $decision->typeSettings['url']);
+        self::assertCount(2, $decision->warnings);
+        self::assertStringContainsString('Linkit automatic noreferrer', $decision->warnings[0]);
+        self::assertStringContainsString('`mailto:`', $decision->warnings[1]);
+    }
+
+    public function testDoesNotMistakeATypeOfAnotherPluginForALinkitType(): void
+    {
+        self::assertSame('url', MappingStrategyService::linkitType('presseddigital\\linkit\\models\\Url'));
+        self::assertSame('entry', MappingStrategyService::linkitType('fruitstudios\\linkit\\models\\Entry'));
+        self::assertSame('acme\\models\\Url', MappingStrategyService::linkitType('acme\\models\\Url'));
+    }
+
+    private function decideLinkit(array $types, array $settings = [], array $sources = [], array $capabilities = [
+        'allowRootRelativeUrls' => true,
+        'allowAnchors' => true,
+        'allowCustomSchemes' => true,
+    ]): MappingDecision {
+        $typeSettings = [];
+        foreach ($types as $type => $config) {
+            $typeSettings["presseddigital\\linkit\\models\\$type"] = $config;
+        }
+        $enabled = array_keys(array_filter($types, static fn(array $config) => !empty($config['enabled'])));
+
+        return $this->service()->decide(
+            ['types' => $typeSettings, ...$settings],
+            array_map('strtolower', $enabled),
+            false,
+            [],
+            'linkit',
+            $sources,
+            $capabilities,
+        );
+    }
+
     private function service(): MappingStrategyService
     {
         return new MappingStrategyService();
