@@ -109,9 +109,21 @@ final class ContentMigrationServiceTest extends TestCase
         $this->previousApp = Craft::$app;
         // Craft asks for the plugin of each link type class when a Link field reads a value.
         Craft::$app = new class {
+            public string $language = 'en';
+
             public function getPlugins(): self
             {
                 return $this;
+            }
+
+            public function getI18n(): self
+            {
+                return $this;
+            }
+
+            public function translate(string $category, string $message): string
+            {
+                return $message;
             }
 
             public function getPluginHandleByClass(): ?string
@@ -488,6 +500,8 @@ final class ContentMigrationServiceTest extends TestCase
             'never copied' => [false, $native, null],
             'the native link was changed by hand' => [false, ['label' => 'By hand'] + $native, $hyper],
             'in a revision' => [true, $native, $hyper, 'hyper', true],
+            'an earlier version put a plus in it' => [true, ['value' => 'https://example.test/a+b'] + $native, ['linkValue' => 'https://example.test/a b'] + $hyper],
+            'copied with a space in it' => [true, ['value' => 'https://example.test/a%20b'] + $native, ['linkValue' => 'https://example.test/a b'] + $hyper],
             'Craft dropped the source value' => [false, $native, $hyper, 'hyper', false, false],
             'Typed Link' => [true, $native, $typed, 'typed-link', false, false],
             'Typed Link in a revision' => [false, $native, $typed, 'typed-link', true],
@@ -1443,13 +1457,52 @@ final class ContentMigrationServiceTest extends TestCase
         ];
     }
 
-    public function testCraftDoesNotPutAPlusInALinkitPhoneNumber(): void
+    /**
+     * @return array<string, array{string, string, string, string[]}>
+     */
+    public static function valuesWithSpaces(): array
     {
-        $value = $this->copyLinkitLink(['type' => 'presseddigital\\linkit\\models\\Phone', 'value' => '+31 6 1234'], [])['payload']['value'];
-
-        self::assertContains($value, ['tel:+31 6 1234', 'tel:+31-6-1234']);
+        return [
+            'URL' => ['url', 'https://example.test/a b?c=d e', 'url', ['https://example.test/a%20b?c=d%20e']],
+            'URL with a real plus' => ['url', 'https://example.test/a+b c%20d', 'url', ['https://example.test/a+b%20c%20d']],
+            'spaces around it' => ['url', " https://example.test/a b \n", 'url', ['https://example.test/a%20b']],
+            'path' => ['url', '/a b', 'url', ['/a%20b']],
+            'mailto' => ['email', 'mailto:jo@example.test?subject=Hello there', 'email', ['mailto:jo@example.test?subject=Hello%20there']],
+            'email' => ['email', ' jo+news@example.test ', 'email', ['mailto:jo+news@example.test']],
+            // It depends on the Craft version which of the two it stores.
+            'phone' => ['phone', '+31 6 1234', 'tel', ['tel:+31 6 1234', 'tel:+31-6-1234']],
+        ];
     }
 
+    #[DataProvider('valuesWithSpaces')]
+    public function testCraftDoesNotPutAPlusInPlaceOfASpace(string $type, string $value, string $nativeType, array $expected): void
+    {
+        $service = new ContentMigrationService();
+        $values = [
+            'hyper' => ['type' => $type, 'linkValue' => $value],
+            'typed-link' => ['type' => $type === 'phone' ? 'tel' : $type, 'linkedUrl' => $value],
+            'linkit' => ['type' => 'presseddigital\\linkit\\models\\' . ucfirst($type), 'value' => $value],
+        ];
+        $target = $this->nativeField(['types' => ['url', 'email', 'tel'], 'typeSettings' => ['url' => ['allowRootRelativeUrls' => true]]]);
+
+        foreach ($values as $sourceKind => $source) {
+            $conversion = (new \ReflectionMethod($service, 'convertSourceValue'))->invoke($service, new FieldAudit(['sourceKind' => $sourceKind]), $source, 1);
+            $conversion = (new \ReflectionMethod($service, 'validateTargetPayload'))->invoke($service, $conversion, $target, $sourceKind);
+
+            self::assertSame('ok', $conversion['status'], $sourceKind);
+            self::assertSame($nativeType, $conversion['payload']['type']);
+            self::assertContains($conversion['payload']['value'], $expected, $sourceKind);
+            self::assertSame($conversion['payload']['value'], $conversion['summary']['value']);
+
+            // Reading the native field back does not change it again, and a copy with a `+` is copied once more.
+            $isCurrent = fn(string $stored): bool => (new \ReflectionMethod($service, 'migratedTargetIsCurrent'))
+                ->invoke($service, $this->elementWithNativeValue(['type' => $nativeType, 'value' => $stored]), $target, $conversion['payload']);
+            self::assertTrue($isCurrent($target->normalizeValue($conversion['payload'], null)->serialize()['value']));
+            if (str_contains($conversion['payload']['value'], '%20')) {
+                self::assertFalse($isCurrent(str_replace('%20', '+', $conversion['payload']['value'])));
+            }
+        }
+    }
     #[DataProvider('linkitElementTypes')]
     public function testLinkitElementLinksPointToTheSiteOfTheirEntry(string $type): void
     {

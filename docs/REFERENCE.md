@@ -160,6 +160,9 @@ A link without a destination is not copied. If something is filled in in its cus
 - **Cleared links:** a Hyper or Linkit link that was cleared after it was copied is cleared in the native field too. For Typed Link you get a warning, which holds up the field until you clear the native field yourself. A native link that you filled in by hand, next to an empty source field, stays as it is. The same goes for a native link whose Hyper or Linkit value was dropped by Craft, because the entry was saved while the source field was not in its layout.
 - **No destination:** a link with only a text, such as Hyper's Passive type, is not copied, because Craft stores nothing without a destination. It gives a warning and holds up `finalize` until you give it a destination or clear it. In old revisions it does not hold it up: the report lists the texts under `revisionTexts`. A link without a text and a destination counts as empty and gives no warning, even if it has a title or an ARIA label. For custom fields, see [Hyper custom fields](#hyper-custom-fields).
 
+- **Spaces:** a space in a URL or `mailto:` address becomes `%20`, because Craft would make it a `+`. For the same reason, a space in a phone number becomes a `-` in Craft versions that would do that there. Spaces around a value are left out. A `+` of your own stays.
+- **Phone numbers:** a number with a `.` or `/` is not accepted by Craft and holds up the field.
+
 ### Typed Link Field
 
 - When a linked element is deleted for good, Typed Link only keeps the text of the link. That is a link without a destination, as described above. In the Control Panel the field then looks empty. Choose a new destination, or save the entry to clear the text. If the element cache of the field is on, the old address can be left too. Then the link holds up the field in old revisions as well.
@@ -179,7 +182,6 @@ A link without a destination is not copied. If something is filled in in its cus
 - Links that open in a new tab get `noopener noreferrer` as `rel`, as in Linkit. This needs Craft 5.6 or later.
 - A URL link that starts with an alias, such as `@web/about`, is not copied, because Craft does not resolve aliases in links. It holds up the field until you replace the alias with a full address or a path.
 - The native field allows paths, anchors (`#`) and `mailto:` addresses in URL links if the Linkit field did. For `mailto:`, Craft only has **Allow custom URL schemes**, which also allows others, such as `tel:`. It needs Craft 5.7 or later. In older versions such links hold up the field.
-- A space in a URL becomes `%20`, because Craft would make it a `+`. For the same reason, a space in a phone number becomes a `-` in Craft versions that would do that there. A phone number with a `.` or `/` is not accepted by Craft and holds up the field.
 - Without a text of its own, a Linkit link to an asset shows the filename, and a URL link the whole address. A native link shows the title of the asset, and the address without `https://`.
 - Custom dropdown labels, placeholders and selection labels have no native equivalent. The audit reports them.
 - If a field also allows links to users or a type from another plugin, the audit reports it and the native field does not get that type. Links of such a type hold up the field. A field that allows no other types is refused.

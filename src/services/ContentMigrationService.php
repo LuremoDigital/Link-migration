@@ -531,7 +531,15 @@ class ContentMigrationService extends Component
             $conversion = $this->validateTargetPayload($conversion, $targetField, $fieldAudit->sourceKind);
         }
 
-        return $conversion['status'] === 'ok' && $this->migratedTargetIsCurrent($element, $targetField, $conversion['payload']);
+        if ($conversion['status'] !== 'ok') {
+            return false;
+        }
+
+        // Versions up to 2.0.0 let Craft put a `+` in place of a space.
+        $earlierPayload = [...$conversion['payload'], ...array_filter(['value' => $conversion['valueWithPlus'] ?? null])];
+
+        return $this->migratedTargetIsCurrent($element, $targetField, $conversion['payload'])
+            || $this->migratedTargetIsCurrent($element, $targetField, $earlierPayload);
     }
 
     protected function lastCopiedValue(ElementInterface $element, FieldAudit $fieldAudit): ?array
@@ -1446,6 +1454,9 @@ class ContentMigrationService extends Component
     {
         $payload = $conversion['payload'];
         $type = $payload['type'] ?? null;
+        if (is_string($payload['value'] ?? null)) {
+            $payload['value'] = trim($payload['value']);
+        }
         // Source plugins keep SMS links in their URL type, but the URL type of Craft only accepts them with custom schemes on.
         if (
             $type === 'url' &&
@@ -1471,6 +1482,11 @@ class ContentMigrationService extends Component
             $value = $payload['value'] ?? null;
             $error = null;
             $normalized = is_scalar($value) ? $linkType->normalizeValue((string)$value) : '';
+            // Craft puts a `+` in place of a space, which makes it another address. Older versions also do that in phone numbers.
+            if (is_scalar($value) && str_contains($linkType->normalizeValue('0 0'), '+')) {
+                $conversion['valueWithPlus'] = $normalized;
+                $normalized = $linkType->normalizeValue(str_replace(' ', $type === 'tel' ? '-' : '%20', (string)$value));
+            }
             if (
                 !is_scalar($value) ||
                 !$linkType->validateValue($normalized, $error) ||
@@ -1768,13 +1784,6 @@ class ContentMigrationService extends Component
         }
         if ($warning !== null) {
             return ['status' => 'unsupported', 'warnings' => [$warning], 'backup' => $this->backupPayload($value)];
-        }
-
-        // Craft puts a `+` in place of a space, which makes it another address. Older versions also do that in phone numbers.
-        if ($type === 'url') {
-            $linkValue = str_replace(' ', '%20', trim($linkValue));
-        } elseif ($type === 'phone' && str_contains((new Phone())->normalizeValue('0 0'), '+')) {
-            $linkValue = str_replace(' ', '-', trim($linkValue));
         }
 
         return [
