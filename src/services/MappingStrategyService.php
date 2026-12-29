@@ -26,6 +26,8 @@ class MappingStrategyService extends Component
         'tel' => 'tel',
         'url' => 'url',
     ];
+    public const TYPED_LINK_TYPE_MAP = self::TYPE_MAP + ['custom' => 'url'];
+
     /** Linkit types that hold a full URL. */
     public const LINKIT_SOCIAL_TYPES = ['twitter', 'facebook', 'instagram', 'linkedin'];
 
@@ -44,6 +46,18 @@ class MappingStrategyService extends Component
         'typed-link' => ['craftcommerce-product' => 'product'],
         'linkit' => ['product' => 'product'],
     ];
+
+    public static function hyperType(string $type): string
+    {
+        $class = strtolower(ltrim($type, '\\'));
+        $name = preg_replace('/^.*\\\\/', '', $class);
+        // Only Hyper's own Product uses Commerce IDs. Older links can store the short name.
+        if ($name === 'product' && !in_array($class, ['product', 'verbb\\hyper\\links\\product'], true)) {
+            return $type;
+        }
+
+        return $name;
+    }
 
     public static function supportsLegacyTargetField(string $linkClass = Link::class): bool
     {
@@ -110,21 +124,17 @@ class MappingStrategyService extends Component
             $decision->warnings[] = "$sourceLabel field does not list enabled link types; using Craft Link defaults.";
         }
 
+        $typeMap = $sourceKind === 'typed-link' ? self::TYPED_LINK_TYPE_MAP : self::TYPE_MAP;
         foreach ($linkTypes as $type) {
             $normalized = strtolower((string)$type);
-
-            if ($sourceKind === 'typed-link' && $normalized === 'custom') {
-                $decision->craftLinkTypes[] = 'url';
-                continue;
-            }
 
             if ($sourceKind === 'linkit' && in_array($normalized, self::LINKIT_SOCIAL_TYPES, true)) {
                 $decision->craftLinkTypes[] = 'url';
                 continue;
             }
 
-            if (isset(self::TYPE_MAP[$normalized])) {
-                $decision->craftLinkTypes[] = self::TYPE_MAP[$normalized];
+            if (isset($typeMap[$normalized])) {
+                $decision->craftLinkTypes[] = $typeMap[$normalized];
                 continue;
             }
 
