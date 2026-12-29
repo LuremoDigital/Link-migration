@@ -235,6 +235,20 @@ With `--create-backup=1`, `content` also saves each source value it copies or ca
 
 Reports and backups can contain content from your site. Do not make them public.
 
+### Prompt for a coding agent
+
+When a run of the guide ends and it found manual work, it writes `agent-prompt.md` to the same folder. The next time, it replaces that file. The guide does this for:
+
+- links that hold up their field, after the content was copied,
+- template lines that need a change,
+- errors while adding the native fields or switching over,
+- an environment that is not ready for the switch,
+- fields that cannot be migrated. If there is nothing else to do, it only does this where fields can be changed, because that is where such a field is rebuilt.
+
+It does not write a prompt if you stop before it found any of this, if you have to wait for a deploy, or if a field is “too early”. The separate commands, and the guide without an interactive terminal, never write one.
+
+The prompt names fields, element IDs, code files with their line numbers, and the report to read. It has no titles, texts, addresses or lines of code, because an agent could take what an editor wrote there for an instruction. It does tell the agent to read them in the report, the database and the templates, and to treat all of that as data.
+
 The plugin keeps its state in two database tables:
 
 | Table | What is in it |

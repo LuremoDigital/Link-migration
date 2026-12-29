@@ -33,8 +33,19 @@ use yii\db\BaseActiveRecord;
 
 class ContentMigrationService extends Component
 {
-    /** Without the words "native Link field", which tell the guide that a field setting solves it. */
-    private const CLEARED_WARNING = 'The source link was cleared after it was copied, but the native field still has it. Clear the native field too, or fill in the source link again. Then run the content migration again.';
+    // The prompt for a coding agent recognizes these warnings, and has to say how to solve each of them.
+    // Only a warning that a field setting can solve has the words "native Link field", which tell the guide so.
+    public const CLEARED_WARNING = 'The source link was cleared after it was copied, but the native field still has it. Clear the native field too, or fill in the source link again. Then run the content migration again.';
+
+    public const TYPE_WARNING = 'Unsupported %s type for content migration: %s';
+    public const TYPE_AS_URL_WARNING = 'Custom or unsupported Hyper link type "%s" was migrated as a native URL link.';
+    public const PRODUCT_AS_URL_WARNING = 'Hyper product links were migrated as native URL links.';
+    public const SMS_WARNING = 'SMS links need Craft 5.7 or later.';
+    public const CUSTOM_FIELDS_WARNING = 'Custom Hyper link fields were preserved in backup only.';
+    public const ATTRIBUTES_WARNING = 'Craft links cannot hold these attributes of the Hyper link: %s. Move them to your template if you need them, remove them from the Hyper link and run the content migration again.';
+    public const NO_DESTINATION_WARNING = 'The link has a text but no destination, and Craft cannot store that. Give it a destination, or move the text to another field and clear the link. Then run the content migration again.';
+    public const ALIAS_WARNING = 'The link starts with an alias, such as `@web`, and Craft links cannot hold aliases. Replace it with a full address or a path. Then run the content migration again.';
+    public const MISSING_ELEMENT_WARNING = 'Linked element is missing or invalid.';
 
     private const NATIVE_LINK_TYPES = ['asset', 'category', 'email', 'entry', 'phone', 'tel', 'url'];
     private const ELEMENT_LINK_TYPES = ['asset', 'category', 'entry', 'product'];
@@ -1131,7 +1142,7 @@ class ContentMigrationService extends Component
         $element = $this->readElement($value) ?? $this->resolveLinkedElement($type, $linkValue, $linkedSiteId);
 
         if ($this->hasFilledValue($customFields)) {
-            $warnings[] = 'Custom Hyper link fields were preserved in backup only.';
+            $warnings[] = self::CUSTOM_FIELDS_WARNING;
         }
 
         $nativeType = match ($type) {
@@ -1149,7 +1160,7 @@ class ContentMigrationService extends Component
         if ($type === 'sms' && $nativeType === null) {
             return [
                 'status' => 'unsupported',
-                'warnings' => ['SMS links need Craft 5.7 or later.'],
+                'warnings' => [self::SMS_WARNING],
                 'backup' => $backup,
             ];
         }
@@ -1160,24 +1171,21 @@ class ContentMigrationService extends Component
                 if (is_string($resolvedUrl) && $resolvedUrl !== '') {
                     $nativeType = 'url';
                     $linkValue = $resolvedUrl;
-                    $warnings[] = 'Hyper product links were migrated as native URL links.';
+                    $warnings[] = self::PRODUCT_AS_URL_WARNING;
                 }
             }
 
             if ($nativeType === null && (!$linkValue || !is_scalar($linkValue) || !$this->isUrlLike((string)$linkValue))) {
                 return [
                     'status' => 'unsupported',
-                    'warnings' => [sprintf('Unsupported Hyper link type for content migration: %s', $type ?: 'unknown')],
+                    'warnings' => [sprintf(self::TYPE_WARNING, 'Hyper link', $type ?: 'unknown')],
                     'backup' => $backup,
                 ];
             }
 
             if ($nativeType === null) {
                 $nativeType = 'url';
-                $warnings[] = sprintf(
-                    'Custom or unsupported Hyper link type "%s" was migrated as a native URL link.',
-                    $type ?: 'unknown'
-                );
+                $warnings[] = sprintf(self::TYPE_AS_URL_WARNING, $type ?: 'unknown');
             }
         }
 
@@ -1189,7 +1197,7 @@ class ContentMigrationService extends Component
             if ($linkValue === null) {
                 return [
                     'status' => 'unsupported',
-                    'warnings' => ['Linked element is missing or invalid.'],
+                    'warnings' => [self::MISSING_ELEMENT_WARNING],
                     'backup' => $backup,
                 ];
             }
@@ -1262,8 +1270,7 @@ class ContentMigrationService extends Component
         if ($this->textWithoutDestination($value) !== null) {
             return [
                 'status' => 'unsupported',
-                // Without the words "native Link field", which tell the guide that a field setting solves it.
-                'warnings' => ['The link has a text but no destination, and Craft cannot store that. Give it a destination, or move the text to another field and clear the link. Then run the content migration again.'],
+                'warnings' => [self::NO_DESTINATION_WARNING],
                 'backup' => $this->backupPayload($value),
             ];
         }
@@ -1380,12 +1387,8 @@ class ContentMigrationService extends Component
                 $lostAttributes = array_values(array_unique([...$lostAttributes, 'class']));
             }
             if ($lostAttributes !== []) {
-                // Without the words "native Link field", which tell the guide that a field setting solves it.
                 $conversion['lostAttributes'] = $lostAttributes;
-                $conversion['lostAttributesWarning'] = sprintf(
-                    'Craft links cannot hold these attributes of the Hyper link: %s. Move them to your template if you need them, remove them from the Hyper link and run the content migration again.',
-                    implode(', ', $lostAttributes),
-                );
+                $conversion['lostAttributesWarning'] = sprintf(self::ATTRIBUTES_WARNING, implode(', ', $lostAttributes));
                 $conversion['warnings'][] = $conversion['lostAttributesWarning'];
             }
 
@@ -1580,7 +1583,7 @@ class ContentMigrationService extends Component
         if ($nativeType === null) {
             return [
                 'status' => 'unsupported',
-                'warnings' => [sprintf('Unsupported Typed Link type for content migration: %s', $type ?: 'unknown')],
+                'warnings' => [sprintf(self::TYPE_WARNING, 'Typed Link', $type ?: 'unknown')],
                 'backup' => $backup,
             ];
         }
@@ -1593,7 +1596,7 @@ class ContentMigrationService extends Component
             if ($linkValue === null) {
                 return [
                     'status' => 'unsupported',
-                    'warnings' => ['Linked element is missing or invalid.'],
+                    'warnings' => [self::MISSING_ELEMENT_WARNING],
                     'backup' => $backup,
                 ];
             }
@@ -1646,9 +1649,9 @@ class ContentMigrationService extends Component
         }
 
         if (!in_array($type, ['asset', 'category', 'craftcommerce-product', 'email', 'entry', 'phone', 'url'], true)) {
-            $warning = sprintf('Unsupported Linkit link type for content migration: %s', $type ?: 'unknown');
+            $warning = sprintf(self::TYPE_WARNING, 'Linkit link', $type ?: 'unknown');
         } elseif ($type === 'url' && str_starts_with($linkValue, '@')) {
-            $warning = 'The link starts with an alias, such as `@web`, and Craft links cannot hold aliases. Replace it with a full address or a path. Then run the content migration again.';
+            $warning = self::ALIAS_WARNING;
         }
         if ($warning !== null) {
             return ['status' => 'unsupported', 'warnings' => [$warning], 'backup' => $this->backupPayload($value)];

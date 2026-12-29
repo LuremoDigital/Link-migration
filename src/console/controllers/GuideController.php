@@ -30,6 +30,16 @@ class GuideController extends Controller
     private array $plans = [];
     private bool $hasBackup = false;
 
+    // What this run found for the prompt for a coding agent.
+    private bool $hasManualWork = false;
+    private bool $isBlockedByRevision = false;
+    private array $problems = [];
+    private array $templateChanges = [];
+    /** @var array<string, string[]> The field handles for each action that failed */
+    private array $failedFields = [];
+    /** @var array<string, string> The JSON report of each action */
+    private array $reports = [];
+
     public function options($actionID): array
     {
         return [...parent::options($actionID), 'field'];
@@ -80,11 +90,13 @@ class GuideController extends Controller
         foreach ([$this->prepare(...), $this->content(...), $this->otherEnvironments(...), $this->templates(...), $this->finalize(...)] as $step) {
             $exitCode = $step();
             if ($exitCode !== null) {
-                return $exitCode;
+                break;
             }
         }
+        $exitCode ??= $this->finish();
+        $this->showAgentPrompt();
 
-        return $this->finish();
+        return $exitCode;
     }
 
     private function prepare(): ?int
@@ -139,6 +151,11 @@ class GuideController extends Controller
         foreach ($results as $action => $result) {
             $report = LinkMigrator::$plugin->getReport()->beginRun($action, false, false);
             LinkMigrator::$plugin->getReport()->writeFieldResult($report, $result);
+            if ($result->hasErrors()) {
+                $this->hasManualWork = true;
+                $this->failedFields[$action] = array_column($result->errors, 'field');
+                $this->reports[$action] = $this->relativePath($report->jsonPath);
+            }
             foreach ($result->warnings as $item) {
                 $this->warning("{$item['field']}: " . implode(' ', $item['warnings']));
             }
@@ -209,6 +226,9 @@ class GuideController extends Controller
 
         $this->warning(trim("$summary These still need your attention:"));
         $this->showProblems($result);
+        $this->hasManualWork = true;
+        $this->problems = $this->problems($result);
+        $this->reports['content'] = $this->relativePath($report->jsonPath);
         $this->line("Full report: {$report->reportPath}");
 
         if ($ready === [] || !$this->confirm(sprintf('Go on without %s for now?', $this->handles($blocked)))) {
@@ -231,6 +251,7 @@ class GuideController extends Controller
                 static fn(FieldPlan $plan) => $plan->step === FieldPlan::STEP_CONTENT || $plan->targetHandle !== null,
             ));
             if ($blocked !== []) {
+                $this->hasManualWork = true;
                 $this->warning(sprintf(
                     'This environment is not ready yet. Ready: %s. Not ready: %s. Do not deploy a project config that removes the fields that are not ready: their links would be lost.',
                     $this->handles($this->plansAt(FieldPlan::STEP_FINALIZE)),
@@ -316,6 +337,8 @@ class GuideController extends Controller
 
         $this->line('These lines use something that a native link does not have:');
         ksort($changes, SORT_NATURAL);
+        $this->hasManualWork = true;
+        $this->templateChanges = array_map(static fn(array $snippets) => array_unique(array_merge(...array_values($snippets))), $changes);
         foreach ($changes as $place => $snippets) {
             foreach ($snippets as $snippet => $notes) {
                 $this->stdout("\n  $place\n", Console::FG_CYAN);
@@ -369,6 +392,9 @@ class GuideController extends Controller
         $this->refresh();
 
         if ($result->hasErrors()) {
+            $this->hasManualWork = true;
+            $this->failedFields['finalize'] = array_column($result->errors, 'field');
+            $this->reports['finalize'] = $this->relativePath($report->jsonPath);
             foreach ($result->errors as $item) {
                 $this->failure("{$item['field']}: {$item['reason']}");
             }
@@ -391,6 +417,8 @@ class GuideController extends Controller
             $this->warning(sprintf('The native field of %s is not in any field layout anymore. Put it back, or make sure that you do not need its links, before you delete the old field.', $this->handles($missing)));
         }
         if ($left !== []) {
+            // Rebuilding a skipped field starts where fields can be changed.
+            $this->hasManualWork = $this->hasManualWork || LinkMigrator::$plugin->getPlan()->canChangeFields();
             $this->line(sprintf('Still on the source plugin: %s. Keep that plugin installed.', $this->handles($left)));
         }
         if ($done === []) {
@@ -410,6 +438,32 @@ class GuideController extends Controller
         }
 
         return ExitCode::OK;
+    }
+
+    /**
+     * Without an interactive terminal the guide does not get here: it changes nothing, and an agent uses it
+     * that way to see how far each field is.
+     */
+    private function showAgentPrompt(): void
+    {
+        if (!$this->hasManualWork) {
+            return;
+        }
+
+        $path = LinkMigrator::$plugin->getAgentPrompt()->write(
+            $this->plans,
+            $this->problems,
+            $this->templateChanges,
+            $this->failedFields,
+            $this->reports,
+            $this->isBlockedByRevision,
+        );
+        $this->line("\nA coding agent, such as Claude Code or Cursor, can do the manual work for you. Open it in your project and paste this:");
+        $this->stdout("  Read {$this->relativePath($path)} and follow it.\n", Console::FG_CYAN);
+        if (!LinkMigrator::$plugin->getPlan()->canChangeFields()) {
+            $this->line('Do that in a local copy of your site, not in this environment. Copy that file' . ($this->reports !== [] ? ' and ' . implode(', ', $this->reports) : '') . ' to it first.');
+        }
+        $this->line('The agent reads content of your site, such as titles and links.');
     }
 
     private function refresh(): void
@@ -492,20 +546,7 @@ class GuideController extends Controller
         foreach ($this->plans as $plan) {
             $field = $plan->field;
             $source = FieldAudit::SOURCE_LABELS[$field->sourceKind];
-            $this->line(sprintf('  %s (%s): %s', $field->handle, $source, match ($plan->step) {
-                FieldPlan::STEP_UNUSED => 'not in any field layout, nothing to migrate',
-                FieldPlan::STEP_UNSUPPORTED => 'cannot be migrated. ' . implode(' ', $field->mapping->unsupportedReasons),
-                FieldPlan::STEP_PREPARE => $plan->targetHandle === null
-                    ? 'needs a native field'
-                    : "native field {$plan->targetHandle} is not in every field layout, or not in the project config",
-                FieldPlan::STEP_ADOPT => 'native field was deployed, content not copied yet',
-                FieldPlan::STEP_WAIT => 'native field is missing here',
-                FieldPlan::STEP_TOO_EARLY => 'too early, content was not copied',
-                FieldPlan::STEP_MISSING => 'switched over, but its native field is not in any field layout anymore',
-                FieldPlan::STEP_CONTENT => 'content has to be copied',
-                FieldPlan::STEP_FINALIZE => 'content is copied, ready to switch over',
-                FieldPlan::STEP_DONE => 'done',
-            }));
+            $this->line(sprintf('  %s (%s): %s', $field->handle, $source, $plan->description()));
             if (!in_array($plan->step, [FieldPlan::STEP_DONE, FieldPlan::STEP_UNUSED, FieldPlan::STEP_UNSUPPORTED], true)) {
                 foreach ([...$field->warnings, ...$field->mapping->unsupportedReasons] as $warning) {
                     $this->stdout("      note: $warning\n", Console::FG_YELLOW);
@@ -533,7 +574,7 @@ class GuideController extends Controller
 
     private function showProblems(ContentMigrationResult $result): void
     {
-        $isBlockedByRevision = false;
+        $this->isBlockedByRevision = false;
         foreach ($this->problems($result) as $message => $items) {
             $this->stdout("\n  $message", Console::FG_YELLOW);
             $this->line(' (' . $this->count(count($items), 'place') . ')');
@@ -560,10 +601,10 @@ class GuideController extends Controller
                 $this->line(sprintf('    and %d more, see the report', count($items) - self::EXAMPLE_LIMIT));
             }
             // A problem with the native field goes away for revisions too when the field is changed.
-            $isBlockedByRevision = $isBlockedByRevision || ($revisions !== [] && !str_contains($message, 'native Link field'));
+            $this->isBlockedByRevision = $this->isBlockedByRevision || ($revisions !== [] && !str_contains($message, 'native Link field'));
         }
 
-        if ($isBlockedByRevision) {
+        if ($this->isBlockedByRevision) {
             $this->line("\n  A revision cannot be edited. If you do not need the old revisions, back up the database and remove them all with `php craft utils/prune-revisions --max-revisions=0`.");
         }
         $this->line('');

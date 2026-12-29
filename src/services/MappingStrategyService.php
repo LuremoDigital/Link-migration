@@ -10,6 +10,11 @@ use luremo\linkmigrator\models\MappingDecision;
 
 class MappingStrategyService extends Component
 {
+    public const MULTIPLE_REASON = '%s field allows multiple links; Craft native Link is single-value.';
+    public const TYPE_REASON = 'Custom or unsupported %s link type "%s" requires manual review.';
+    public const SOURCES_REASON = '%s %s source restrictions no longer exist in this Craft installation; refusing to broaden access.';
+    public const NO_TYPES_REASON = '%s field has no enabled link types.';
+
     private const TYPE_MAP = [
         'asset' => 'asset',
         'category' => 'category',
@@ -74,7 +79,7 @@ class MappingStrategyService extends Component
 
         if ($multi) {
             $decision->status = MappingDecision::STATUS_UNSUPPORTED;
-            $decision->unsupportedReasons[] = "$sourceLabel field allows multiple links; Craft native Link is single-value.";
+            $decision->unsupportedReasons[] = sprintf(self::MULTIPLE_REASON, $sourceLabel);
             return $decision;
         }
 
@@ -88,7 +93,7 @@ class MappingStrategyService extends Component
             $typesConfigured = array_key_exists('linkTypes', $settings) || array_key_exists('types', $settings);
             if ($sourceKind === 'linkit' || ($typesConfigured && empty($settings['enableAllLinkTypes']))) {
                 $decision->status = MappingDecision::STATUS_UNSUPPORTED;
-                $decision->unsupportedReasons[] = "$sourceLabel field has no enabled link types.";
+                $decision->unsupportedReasons[] = sprintf(self::NO_TYPES_REASON, $sourceLabel);
                 return $decision;
             }
 
@@ -121,7 +126,7 @@ class MappingStrategyService extends Component
             }
 
             $decision->unsupportedReasons[] = sprintf(
-                'Custom or unsupported %s link type "%s" requires manual review.',
+                self::TYPE_REASON,
                 $sourceLabel,
                 $type
             );
@@ -366,7 +371,7 @@ class MappingStrategyService extends Component
             $validSources = array_values(array_intersect($sources, $availableSources[$type] ?? []));
             if ($validSources === []) {
                 $decision->unsupportedReasons[] = sprintf(
-                    '%s %s source restrictions no longer exist in this Craft installation; refusing to broaden access.',
+                    self::SOURCES_REASON,
                     $sourceLabel,
                     $type
                 );

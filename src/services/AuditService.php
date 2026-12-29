@@ -16,6 +16,10 @@ use luremo\linkmigrator\models\MappingDecision;
 
 class AuditService extends Component
 {
+    public const PLUGIN_REASON = '%s is not installed and enabled, so its values cannot be hydrated for migration.';
+    public const REPEATED_REASON = 'The field is used more than once in the same field layout (%s). Give each place its own field first.';
+    public const NESTED_REASON = 'The field is used inside the links of a Hyper field or the blocks of a Vizy field. Link Migrator cannot read or copy the links stored there.';
+
     private const MISMATCH_PATTERNS = [
         [
             'pattern' => '.text',
@@ -413,7 +417,7 @@ class AuditService extends Component
                 );
             if (!$sourcePluginAvailable) {
                 $audit->mapping->status = MappingDecision::STATUS_UNSUPPORTED;
-                $audit->mapping->unsupportedReasons[] = FieldAudit::PLUGIN_NAMES[$sourceKind] . ' is not installed and enabled, so its values cannot be hydrated for migration.';
+                $audit->mapping->unsupportedReasons[] = sprintf(self::PLUGIN_REASON, FieldAudit::PLUGIN_NAMES[$sourceKind]);
             }
             foreach ($this->layoutHandles($audit->containers, $audit->uid) as $handles) {
                 array_push($audit->layoutHandles, ...$handles);
@@ -421,15 +425,12 @@ class AuditService extends Component
                     // There is one native field for each source field, so the values of the second
                     // place would have nowhere to go.
                     $audit->mapping->status = MappingDecision::STATUS_UNSUPPORTED;
-                    $audit->mapping->unsupportedReasons[] = sprintf(
-                        'The field is used more than once in the same field layout (%s). Give each place its own field first.',
-                        implode(', ', $handles),
-                    );
+                    $audit->mapping->unsupportedReasons[] = sprintf(self::REPEATED_REASON, implode(', ', $handles));
                 }
             }
             if ($this->isUsedInsideAnotherField($audit->containers)) {
                 $audit->mapping->status = MappingDecision::STATUS_UNSUPPORTED;
-                $audit->mapping->unsupportedReasons[] = 'The field is used inside the links of a Hyper field or the blocks of a Vizy field. Link Migrator cannot read or copy the links stored there.';
+                $audit->mapping->unsupportedReasons[] = self::NESTED_REASON;
             }
             $audit->warnings = $audit->mapping->warnings;
 
