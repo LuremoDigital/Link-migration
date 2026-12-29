@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace luremo\linkmigrator\tests;
 
 use Craft;
+use craft\base\ElementInterface;
+use craft\elements\Category;
 use craft\elements\Entry;
 use luremo\linkmigrator\console\controllers\GuideController;
 use luremo\linkmigrator\LinkMigrator;
@@ -47,6 +49,7 @@ final class GuideControllerTest extends TestCase
         self::assertStringContainsString('“Our launch”, an old revision' . ($isTrashed ? ' of something in the trash' : '') . "\n", $output);
         self::assertSame($isAdvised && !$isTrashed, str_contains($output, '`php craft utils/prune-revisions --max-revisions=0`'));
         self::assertSame($isAdvised && $isTrashed, str_contains($output, $trashAdvice));
+        self::assertStringNotContainsString('deleted section', $output);
     }
 
     public static function revisionWarnings(): array
@@ -69,12 +72,12 @@ final class GuideControllerTest extends TestCase
         ];
     }
 
-    #[DataProvider('entriesOfADeletedSection')]
-    public function testNamesAnEntryOfADeletedSection(bool $isTrashed, bool $isDraft, bool $isRevision, string $expected): void
+    #[DataProvider('elementsOfADeletedSource')]
+    public function testNamesAnElementOfADeletedSource(string $class, bool $isTrashed, bool $isDraft, bool $isRevision, string $expected): void
     {
         $exception = new InvalidConfigException('Invalid section ID: 4');
-        $entry = $this->createStub(Entry::class);
-        $entry->method('getSection')->willThrowException($exception);
+        $entry = $this->createStub($class);
+        $entry->method($class === Category::class ? 'getGroup' : 'getSection')->willThrowException($exception);
         $entry->method('getUiLabel')->willThrowException($exception);
         $entry->method('getCpEditUrl')->willThrowException($exception);
         $entry->method('getIsDraft')->willReturn($isDraft);
@@ -85,15 +88,21 @@ final class GuideControllerTest extends TestCase
         $result = new ContentMigrationResult();
         $result->addWarning(['field' => 'cta', 'elementId' => 7, 'siteId' => 1, 'warnings' => [ContentMigrationService::ALIAS_WARNING]]);
 
-        self::assertStringContainsString("“Our launch”, in a deleted section, $expected\n", $this->captureProblems($entry, $result));
+        $output = $this->captureProblems($entry, $result);
+        self::assertStringContainsString("“Our launch”, in a deleted $expected\n", $output);
+        self::assertStringContainsString('Run the guide again after that', $output);
+        self::assertStringNotContainsString('prune-revisions', $output);
+        self::assertStringNotContainsString('permanently from the trash', $output);
     }
 
-    public static function entriesOfADeletedSection(): array
+    public static function elementsOfADeletedSource(): array
     {
         return [
-            'entry' => [true, false, false, 'in the trash'],
-            'draft, which Craft does not put in the trash' => [false, true, false, 'a draft'],
-            'revision, which Craft does not put in the trash' => [false, false, true, 'an old revision'],
+            'entry' => [Entry::class, true, false, false, 'section, in the trash'],
+            'draft, which Craft does not put in the trash' => [Entry::class, false, true, false, 'section, a draft'],
+            'revision, which Craft does not put in the trash' => [Entry::class, false, false, true, 'section, an old revision'],
+            'revision that was in the trash before' => [Entry::class, true, false, true, 'section, an old revision of something in the trash'],
+            'category' => [Category::class, false, true, false, 'category group, a draft'],
         ];
     }
 
@@ -233,7 +242,7 @@ final class GuideControllerTest extends TestCase
         self::assertStringNotContainsString('optional', $prompt);
     }
 
-    private function captureProblems(Entry $element, ContentMigrationResult $result): string
+    private function captureProblems(ElementInterface $element, ContentMigrationResult $result): string
     {
         $plugin = $this->createStub(LinkMigrator::class);
         $plugin->method('getContentMigration')->willReturn(new ContentMigrationService());
@@ -241,7 +250,7 @@ final class GuideControllerTest extends TestCase
 
         $previousApp = Craft::$app;
         Craft::$app = new class($element) {
-            public function __construct(private readonly Entry $element)
+            public function __construct(private readonly ElementInterface $element)
             {
             }
 
@@ -250,7 +259,7 @@ final class GuideControllerTest extends TestCase
                 return $this;
             }
 
-            public function getElementById(): Entry
+            public function getElementById(): ElementInterface
             {
                 return $this->element;
             }
