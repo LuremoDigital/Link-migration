@@ -200,10 +200,13 @@ class MappingStrategyService extends Component
     private function mapHyperSources(MappingDecision $decision, array $settings, array $availableSources, bool $isPrepared): void
     {
         $sources = [];
+        $hasCondition = false;
         foreach ((array)($settings['linkTypes'] ?? []) as $linkType) {
             if (!is_array($linkType) || ($linkType['enabled'] ?? true) === false) {
                 continue;
             }
+
+            $hasCondition = $hasCondition || !empty($linkType['selectionCondition']['conditionRules']);
 
             $type = strtolower((string)preg_replace('/^.*\\\\/', '', (string)($linkType['type'] ?? '')));
             // Like Hyper, allow all sources if the setting is missing.
@@ -216,6 +219,10 @@ class MappingStrategyService extends Component
             }
 
             $this->mapSources($decision, $type, $sources[$type], $availableSources, 'Hyper', $isPrepared);
+        }
+
+        if ($hasCondition) {
+            $decision->warnings[] = 'A Hyper link type has a condition for which elements can be chosen. Craft links have no such setting, so editors can choose more in the native field.';
         }
 
         // Craft turns these on for entry links that have settings, but not these.

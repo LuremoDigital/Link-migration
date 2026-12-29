@@ -238,6 +238,22 @@ final class MappingStrategyServiceTest extends TestCase
         );
     }
 
+    public function testReportsHyperSelectionConditions(): void
+    {
+        $decide = fn(array $linkType): array => $this->service()->decide(
+            ['linkTypes' => [$linkType + ['type' => 'verbb\\hyper\\links\\Entry', 'enabled' => true, 'sources' => '*']]],
+            ['entry'],
+            false,
+            [],
+        )->warnings;
+        $condition = ['selectionCondition' => ['conditionRules' => [['class' => 'craft\\elements\\conditions\\SlugConditionRule']]]];
+
+        self::assertStringContainsString('has a condition', $decide($condition)[0]);
+        self::assertSame([], $decide(['enabled' => false] + $condition));
+        self::assertSame([], $decide(['selectionCondition' => ['conditionRules' => []]]));
+        self::assertSame([], $decide([]));
+    }
+
     public function testCustomFieldLayoutsRequireBackupAndPartialReview(): void
     {
         $decision = $this->service()->decide([], ['asset'], false, ['asset' => ['foo']]);

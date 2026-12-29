@@ -142,6 +142,8 @@ Limits on which sections, volumes, category groups or product types can be chose
 
 `prepare-fields` sets the limits when it makes the native field, and does not change them later.
 
+Hyper can also limit the choice with a condition, such as only entries by a certain author. Craft links have no such setting. The audit reports it, and editors can choose more in the native field.
+
 ### Hyper custom attributes
 
 `title`, `aria-label`, `class`, `id`, `rel`, `target` (only `_blank`) and `download` move to the matching setting of the native link. For `download`, first enable **Download** under **Advanced Fields** in the settings of the native field. This needs Craft 5.7 or later.
@@ -159,7 +161,6 @@ A link without a destination is not copied. If something is filled in in its cus
 - **Deleted elements:** the link is copied with its text and has no URL, just like the source link. The report counts these under `deadLinks`. `.label` still returns the text, so check `.url` before you show the link.
 - **Cleared links:** a Hyper or Linkit link that was cleared after it was copied is cleared in the native field too. For Typed Link you get a warning, which holds up the field until you clear the native field yourself. A native link that you filled in by hand, next to an empty source field, stays as it is. The same goes for a native link whose Hyper or Linkit value was dropped by Craft, because the entry was saved while the source field was not in its layout.
 - **No destination:** a link with only a text, such as Hyper's Passive type, is not copied, because Craft stores nothing without a destination. It gives a warning and holds up `finalize` until you give it a destination or clear it. In old revisions it does not hold it up: the report lists the texts under `revisionTexts`. A link without a text and a destination counts as empty and gives no warning, even if it has a title or an ARIA label. For custom fields, see [Hyper custom fields](#hyper-custom-fields).
-
 - **Spaces:** a space in a URL or `mailto:` address becomes `%20`, because Craft would make it a `+`. For the same reason, a space in a phone number becomes a `-` in Craft versions that would do that there. Spaces around a value are left out. A `+` of your own stays.
 - **Phone numbers:** a number with a `.` or `/` is not accepted by Craft and holds up the field.
 
