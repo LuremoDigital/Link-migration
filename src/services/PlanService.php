@@ -68,32 +68,43 @@ class PlanService extends Component
         };
     }
 
-    private function planField(FieldAudit $field): FieldPlan
+    /**
+     * The native field that this environment has linked to the source field, or else the one with its handle
+     * that arrived in all its layouts through the project config.
+     */
+    public function nativeField(FieldAudit $field, ?FieldMapping $mapping): ?Link
     {
         $fields = Craft::$app->getFields();
-        $layouts = LinkMigrator::$plugin->getLayouts();
-        $mapping = LinkMigrator::$plugin->getState()->getFieldMapping($field->uid);
         $target = $mapping?->targetHandle ? $fields->getFieldByHandle($mapping->targetHandle) : null;
-        $isMapped = $target instanceof Link;
-
-        if (!$isMapped) {
-            $target = null;
+        if ($target instanceof Link) {
+            return $target;
         }
 
-        $isPlacedField = static fn(Link $link): bool => $field->containers === []
-            ? $fields->findFieldUsages($link) !== []
-            : array_filter($field->containers, static fn($layout) => !$layouts->hasField($layout, $link)) === [];
-
-        if ($target === null) {
-            foreach (LinkMigrator::$plugin->getFieldMigration()->findConventionCandidates($field->handle . 'Native') as $candidate) {
-                $link = $fields->getFieldByHandle($candidate['handle']);
-                if ($link instanceof Link && $isPlacedField($link)) {
-                    $target = $link;
-                    break;
-                }
+        foreach (LinkMigrator::$plugin->getFieldMigration()->findConventionCandidates($field->handle . 'Native') as $candidate) {
+            $link = $fields->getFieldByHandle($candidate['handle']);
+            if ($link instanceof Link && $this->isPlaced($field, $link)) {
+                return $link;
             }
         }
-        $isPlaced = $target !== null && $isPlacedField($target);
+
+        return null;
+    }
+
+    private function isPlaced(FieldAudit $field, Link $link): bool
+    {
+        $layouts = LinkMigrator::$plugin->getLayouts();
+
+        return $field->containers === []
+            ? Craft::$app->getFields()->findFieldUsages($link) !== []
+            : array_filter($field->containers, static fn($layout) => !$layouts->hasField($layout, $link)) === [];
+    }
+
+    private function planField(FieldAudit $field): FieldPlan
+    {
+        $mapping = LinkMigrator::$plugin->getState()->getFieldMapping($field->uid);
+        $target = $this->nativeField($field, $mapping);
+        $isMapped = $target !== null && $target->handle === $mapping?->targetHandle;
+        $isPlaced = $target !== null && $this->isPlaced($field, $target);
 
         return new FieldPlan([
             'field' => $field,

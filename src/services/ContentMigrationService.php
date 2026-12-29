@@ -5,12 +5,15 @@ namespace luremo\linkmigrator\services;
 use Craft;
 use craft\base\Component;
 use craft\base\ElementInterface;
+use craft\base\FieldInterface;
 use craft\base\NestedElementInterface;
 use craft\db\Query;
 use craft\elements\Asset;
 use craft\elements\Category;
 use craft\elements\Entry;
 use craft\elements\db\ElementQuery;
+use craft\elements\db\ElementQueryInterface;
+use craft\elements\ElementCollection;
 use craft\events\ElementEvent;
 use craft\events\RevisionEvent;
 use craft\fields\data\LinkData;
@@ -18,6 +21,7 @@ use craft\fields\linktypes\Email;
 use craft\fields\linktypes\Phone;
 use craft\fields\linktypes\Sms;
 use craft\fields\linktypes\Url;
+use craft\fields\Range;
 use craft\helpers\Html;
 use craft\services\Elements;
 use craft\services\Revisions;
@@ -43,6 +47,7 @@ class ContentMigrationService extends Component
     public const CUSTOM_FIELDS_WARNING = 'Custom Hyper link fields were preserved in backup only.';
     public const ATTRIBUTES_WARNING = 'Craft links cannot hold these attributes of the Hyper link: %s. Move them to your template if you need them, remove them from the Hyper link and run the content migration again.';
     public const NO_DESTINATION_WARNING = 'The link has a text but no destination, and Craft cannot store that. Give it a destination, or move the text to another field and clear the link. Then run the content migration again.';
+    public const FIELDS_NO_DESTINATION_WARNING = 'The Hyper link has no destination, but something in its custom fields, and Craft cannot store that. Store the data somewhere else if you need it, and empty the custom fields or remove the link. Then run the content migration again.';
     public const ALIAS_WARNING = 'The link starts with an alias, such as `@web`, and Craft links cannot hold aliases. Replace it with a full address or a path. Then run the content migration again.';
     public const MISSING_ELEMENT_WARNING = 'Linked element is missing or invalid.';
 
@@ -150,18 +155,23 @@ class ContentMigrationService extends Component
                                 continue;
                             }
 
-                            $lostText = $this->textLostInRevision($value, $element);
-                            if ($lostText !== null) {
+                            $lost = $this->contentLostInRevision($value, $element, $fieldAudit);
+                            if ($lost !== []) {
                                 $this->writeWarningBackup($result, $options, $fieldAudit->handle, $element, $this->backupPayload($value));
-                                $result->addRevisionText([
+                                $item = [
                                     'field' => $fieldAudit->handle,
                                     'elementId' => $element->id,
                                     'siteId' => $element->siteId,
-                                    'text' => $lostText,
-                                ]);
+                                ];
+                                if (isset($lost['text'])) {
+                                    $result->addRevisionText([...$item, 'text' => $lost['text']]);
+                                }
+                                if (isset($lost['customFields'])) {
+                                    $result->addRevisionLoss([...$item, 'customFields' => $lost['customFields']]);
+                                }
                             }
 
-                            if ($lostText !== null || $this->isEmptyHyperValue($value)) {
+                            if ($lost !== [] || $this->isEmptyHyperValue($value, $fieldAudit)) {
                                 if (!$this->isClearedAfterCopy($element, $fieldAudit, $targetField)) {
                                     $this->recordSkipped(
                                         $result,
@@ -169,7 +179,7 @@ class ContentMigrationService extends Component
                                         $fieldAudit->handle,
                                         $fieldAudit->uid,
                                         $element,
-                                        $lostText !== null ? 'Text without a destination in an old revision.' : 'Empty value.',
+                                        $lost !== [] ? 'Link without a destination in an old revision.' : 'Empty value.',
                                     );
                                 } elseif ($fieldAudit->sourceKind === 'typed-link') {
                                     // A real run reports this when it reads the field back.
@@ -340,7 +350,7 @@ class ContentMigrationService extends Component
                     if ($this->isNativeLinkValue($value)) {
                         continue;
                     }
-                    if ($this->isEmptyHyperValue($value) || $this->textLostInRevision($value, $element) !== null) {
+                    if ($this->isEmptyHyperValue($value, $fieldAudit) || $this->contentLostInRevision($value, $element, $fieldAudit) !== []) {
                         if ($targetField instanceof \craft\fields\Link && $this->isClearedAfterCopy($element, $fieldAudit, $targetField)) {
                             $unverified[] = [
                                 'field' => $fieldAudit->handle,
@@ -537,7 +547,15 @@ class ContentMigrationService extends Component
             $conversion = $this->validateTargetPayload($conversion, $targetField, $fieldAudit->sourceKind);
         }
 
-        return $conversion['status'] === 'ok' && $this->migratedTargetIsCurrent($element, $targetField, $conversion['payload']);
+        if ($conversion['status'] !== 'ok') {
+            return false;
+        }
+
+        $payload = $conversion['payload'];
+        return $this->migratedTargetIsCurrent($element, $targetField, $payload)
+            || (isset($conversion['valueWithPlus']) && $this->migratedTargetIsCurrent(
+                $element, $targetField, [...$payload, 'value' => $conversion['valueWithPlus']],
+            ));
     }
 
     protected function lastCopiedValue(ElementInterface $element, FieldAudit $fieldAudit): ?array
@@ -788,7 +806,7 @@ class ContentMigrationService extends Component
             $value = $this->unwrapStoredFieldValue($values[$fieldHandle] ?? null);
         }
 
-        if (!$this->isEmptyHyperValue($value)) {
+        if (!$this->isEmptyHyperValue($value, $fieldAudit)) {
             return $value;
         }
 
@@ -1057,13 +1075,13 @@ class ContentMigrationService extends Component
             && $this->decodeSerializedJson((string)$value['value']) === null;
     }
 
-    private function isEmptyHyperValue(mixed $value): bool
+    private function isEmptyHyperValue(mixed $value, ?FieldAudit $fieldAudit = null): bool
     {
         if ($value === null || $value === '' || $value === []) {
             return true;
         }
 
-        if ($this->textWithoutDestination($value) !== null) {
+        if ($this->contentWithoutDestination($value, $fieldAudit) !== []) {
             return false;
         }
 
@@ -1104,6 +1122,19 @@ class ContentMigrationService extends Component
     }
 
     /**
+     * What a link that leads nowhere still has, and Craft cannot store.
+     *
+     * @return array{text?: string, customFields?: string[]}
+     */
+    private function contentWithoutDestination(mixed $value, ?FieldAudit $fieldAudit): array
+    {
+        return array_filter([
+            'text' => $this->textWithoutDestination($value),
+            'customFields' => $this->customFieldsWithoutDestination($value, $fieldAudit),
+        ], static fn($item) => $item !== null && $item !== []);
+    }
+
+    /**
      * The text of a link that leads nowhere, such as one of Hyper's Passive type. A native link
      * without a destination is `null`, so it cannot hold the text.
      */
@@ -1136,14 +1167,108 @@ class ContentMigrationService extends Component
     }
 
     /**
-     * Nobody can edit a revision, so a text without a destination does not hold up the field there.
-     * It is reported apart from the warnings.
+     * The handles of the custom fields that someone filled in, of a Hyper link that leads nowhere.
+     *
+     * @return string[]
      */
-    private function textLostInRevision(mixed $value, ElementInterface $element): ?string
+    private function customFieldsWithoutDestination(mixed $value, ?FieldAudit $fieldAudit): array
     {
-        $text = $this->textWithoutDestination($value);
+        if ($fieldAudit?->sourceKind !== 'hyper' || !is_array($value) || $this->hasDestination($value)) {
+            return [];
+        }
 
-        return $text !== null && $this->rootElement($element)->getIsRevision() ? $text : null;
+        $values = array_filter((array)($value['fields'] ?? []), $this->hasFilledValue(...));
+        if ($values === []) {
+            return [];
+        }
+
+        // Hyper stores the fields of a link by the UID of their place in the layout. Older links have the handle.
+        $fields = [];
+        $typeHandle = $value['linkTypeHandle'] ?? $value['handle'] ?? null;
+        foreach ((array)($fieldAudit->rawSettings['linkTypes'] ?? []) as $linkType) {
+            if ($typeHandle !== null && ($linkType['handle'] ?? null) !== $typeHandle) {
+                continue;
+            }
+
+            foreach ((array)($linkType['layoutConfig']['tabs'] ?? []) as $tab) {
+                foreach ((array)($tab['elements'] ?? []) as $layoutElement) {
+                    $field = isset($layoutElement['fieldUid']) ? $this->findFieldByUid($layoutElement['fieldUid']) : null;
+                    if ($field !== null) {
+                        $handle = ($layoutElement['handle'] ?? null) ?: $field->handle;
+                        $fields[$layoutElement['uid'] ?? $handle] = $fields[$handle] = [$handle, $field];
+                    }
+                }
+            }
+        }
+
+        $handles = [];
+        foreach ($values as $key => $stored) {
+            [$handle, $field] = $fields[$key] ?? [(string)$key, null];
+            if ($this->isFilledIn($stored, $field)) {
+                $handles[] = $handle;
+            }
+        }
+
+        return $handles;
+    }
+
+    /**
+     * Whether a custom field has something else than when nobody touched it. Hyper stores what the form of a link
+     * sends, and that has a value for each switch, dropdown, number and date, also when the link is cleared.
+     */
+    private function isFilledIn(mixed $stored, ?FieldInterface $field): bool
+    {
+        if ($field === null) {
+            // Without the field there is no default to compare with. The form adds these to numbers and dates.
+            if (is_array($stored) && isset($stored['locale']) && is_numeric($stored['value'] ?? null)) {
+                return true;
+            }
+            $stored = is_array($stored) ? array_diff_key($stored, ['locale' => true, 'timezone' => true]) : [$stored];
+            $isFilled = false;
+            array_walk_recursive($stored, static function(mixed $item) use (&$isFilled): void {
+                $isFilled = $isFilled || $item === '0' || !empty($item);
+            });
+
+            return $isFilled;
+        }
+
+        try {
+            $value = $field->normalizeValue($stored, null);
+            // The elements themselves can be gone, or in another site.
+            if ($value instanceof ElementQueryInterface || $value instanceof ElementCollection) {
+                return true;
+            }
+
+            $serialize = static fn(mixed $item): mixed => $field->serializeValue($field->normalizeValue($item, null), null);
+            $default = $serialize(null);
+            if ($default === null && $field instanceof Range) {
+                // A slider without a default starts in the middle.
+                $default = (string)($field->min + round(($field->max - $field->min) / 2 / $field->step) * $field->step);
+            }
+
+            // Read the default like a stored value, so that `5.0` and `5` are the same.
+            return !in_array($serialize($stored), [$serialize($default ?? ''), $serialize('')], true);
+        } catch (\Throwable) {
+            return true;
+        }
+    }
+
+    protected function findFieldByUid(string $uid): ?FieldInterface
+    {
+        return Craft::$app->getFields()->getFieldByUid($uid);
+    }
+
+    /**
+     * Nobody can edit a revision, so what a link without a destination has does not hold up the field there.
+     * It is reported apart from the warnings.
+     *
+     * @return array{text?: string, customFields?: string[]}
+     */
+    private function contentLostInRevision(mixed $value, ElementInterface $element, FieldAudit $fieldAudit): array
+    {
+        $lost = $this->contentWithoutDestination($value, $fieldAudit);
+
+        return $lost !== [] && $this->rootElement($element)->getIsRevision() ? $lost : [];
     }
 
     private function convertHyperValue(mixed $value, ?int $elementSiteId = null, array $linkTypes = []): array
@@ -1294,10 +1419,14 @@ class ContentMigrationService extends Component
 
     private function convertSourceValue(FieldAudit $fieldAudit, mixed $value, ?int $elementSiteId): array
     {
-        if ($this->textWithoutDestination($value) !== null) {
+        $lost = $this->contentWithoutDestination($value, $fieldAudit);
+        if ($lost !== []) {
             return [
                 'status' => 'unsupported',
-                'warnings' => [self::NO_DESTINATION_WARNING],
+                'warnings' => array_values(array_intersect_key([
+                    'text' => self::NO_DESTINATION_WARNING,
+                    'customFields' => self::FIELDS_NO_DESTINATION_WARNING,
+                ], $lost)),
                 'backup' => $this->backupPayload($value),
             ];
         }
@@ -1360,6 +1489,9 @@ class ContentMigrationService extends Component
     {
         $payload = $conversion['payload'];
         $type = $payload['type'] ?? null;
+        if (is_string($payload['value'] ?? null)) {
+            $payload['value'] = trim($payload['value']);
+        }
         // Source plugins keep SMS links in their URL type, but the URL type of Craft only accepts them with custom schemes on.
         if (
             $type === 'url' &&
@@ -1385,6 +1517,14 @@ class ContentMigrationService extends Component
             $value = $payload['value'] ?? null;
             $error = null;
             $normalized = is_scalar($value) ? $linkType->normalizeValue((string)$value) : '';
+            // Craft puts a `+` in place of a space, which makes it another address. Older versions also do that in phone numbers.
+            if (is_string($value) && str_contains($value, ' ') && str_contains($linkType->normalizeValue('0 0'), '+')) {
+                // Earlier Linkit copies already escaped spaces in URLs and phone numbers.
+                if ($sourceKind !== 'linkit' || !in_array($type, ['url', 'tel'], true)) {
+                    $conversion['valueWithPlus'] = $normalized;
+                }
+                $normalized = $linkType->normalizeValue(str_replace(' ', $type === 'tel' ? '-' : '%20', (string)$value));
+            }
             if (
                 !is_scalar($value) ||
                 !$linkType->validateValue($normalized, $error) ||
@@ -1683,13 +1823,6 @@ class ContentMigrationService extends Component
         }
         if ($warning !== null) {
             return ['status' => 'unsupported', 'warnings' => [$warning], 'backup' => $this->backupPayload($value)];
-        }
-
-        // Craft puts a `+` in place of a space, which makes it another address. Older versions also do that in phone numbers.
-        if ($type === 'url') {
-            $linkValue = str_replace(' ', '%20', trim($linkValue));
-        } elseif ($type === 'phone' && str_contains((new Phone())->normalizeValue('0 0'), '+')) {
-            $linkValue = str_replace(' ', '-', trim($linkValue));
         }
 
         return [

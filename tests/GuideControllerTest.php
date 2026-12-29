@@ -72,6 +72,24 @@ final class GuideControllerTest extends TestCase
         self::assertStringContainsString('`php craft utils/prune-revisions --max-revisions=0`', $output);
     }
 
+    public function testNamesWhatOldRevisionsLose(): void
+    {
+        $result = new ContentMigrationResult();
+        self::assertSame('', $this->capture('showRevisionLosses', $result));
+
+        $result->addRevisionLoss(['field' => 'cta', 'elementId' => 7, 'siteId' => 1, 'customFields' => ['note', 'icon']]);
+        self::assertStringContainsString(
+            '1 link in old revisions will lose something that a Craft link cannot hold: custom fields of a link without a destination (note, icon).',
+            $this->capture('showRevisionLosses', $result),
+        );
+
+        $result->addRevisionLoss(['field' => 'cta', 'elementId' => 8, 'siteId' => 1, 'attributes' => ['data-x']]);
+        self::assertStringContainsString(
+            'custom attributes (data-x) and custom fields of a link without a destination (note, icon).',
+            $this->capture('showRevisionLosses', $result),
+        );
+    }
+
     public function testNamesTheTextsThatOldRevisionsLose(): void
     {
         $result = new ContentMigrationResult();
