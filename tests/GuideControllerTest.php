@@ -22,7 +22,8 @@ use PHPUnit\Framework\TestCase;
 
 final class GuideControllerTest extends TestCase
 {
-    public function testPruneAdviceRemovesEveryRevision(): void
+    #[DataProvider('revisionWarnings')]
+    public function testAdvisesToPruneOnlyIfNothingElseHelps(string $warning, bool $isAdvised): void
     {
         $revision = $this->createStub(Entry::class);
         $revision->method('getIsRevision')->willReturn(true);
@@ -62,14 +63,28 @@ final class GuideControllerTest extends TestCase
             self::assertStringNotContainsString('prune-revisions', $this->capture('showProblems', $result));
 
             $result = new ContentMigrationResult();
-            $result->addWarning($item + ['warnings' => [ContentMigrationService::ALIAS_WARNING]]);
+            $result->addWarning($item + ['warnings' => [$warning]]);
             $output = $this->capture('showProblems', $result);
         } finally {
             Craft::$app = $previousApp;
         }
 
         self::assertStringContainsString('“Our launch”, an old revision', $output);
-        self::assertStringContainsString('`php craft utils/prune-revisions --max-revisions=0`', $output);
+        self::assertSame($isAdvised, str_contains($output, '`php craft utils/prune-revisions --max-revisions=0`'));
+    }
+
+    public static function revisionWarnings(): array
+    {
+        return [
+            'alias' => [ContentMigrationService::ALIAS_WARNING, true],
+            'custom fields' => [ContentMigrationService::CUSTOM_FIELDS_WARNING, true],
+            'type' => [sprintf(ContentMigrationService::TYPE_WARNING, 'Typed Link', 'site'), true],
+            'type with an address' => [sprintf(ContentMigrationService::TYPE_AS_URL_WARNING, 'custom'), true],
+            'missing element' => [ContentMigrationService::MISSING_ELEMENT_WARNING, true],
+            'solved by an update of Craft' => [ContentMigrationService::SMS_WARNING, false],
+            'solved by an update of Commerce' => [ContentMigrationService::PRODUCT_AS_URL_WARNING, false],
+            'solved by turning the type on' => ['Typed Link could not load the stored "email" link. Restore its type or replace the link before migrating.', false],
+        ];
     }
 
     public function testNamesWhatOldRevisionsLose(): void
