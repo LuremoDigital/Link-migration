@@ -535,11 +535,11 @@ class ContentMigrationService extends Component
             return false;
         }
 
-        // Versions up to 2.0.0 let Craft put a `+` in place of a space.
-        $earlierPayload = [...$conversion['payload'], ...array_filter(['value' => $conversion['valueWithPlus'] ?? null])];
-
-        return $this->migratedTargetIsCurrent($element, $targetField, $conversion['payload'])
-            || $this->migratedTargetIsCurrent($element, $targetField, $earlierPayload);
+        $payload = $conversion['payload'];
+        return $this->migratedTargetIsCurrent($element, $targetField, $payload)
+            || (isset($conversion['valueWithPlus']) && $this->migratedTargetIsCurrent(
+                $element, $targetField, [...$payload, 'value' => $conversion['valueWithPlus']],
+            ));
     }
 
     protected function lastCopiedValue(ElementInterface $element, FieldAudit $fieldAudit): ?array
@@ -1156,7 +1156,12 @@ class ContentMigrationService extends Component
 
         // Hyper stores the fields of a link by the UID of their place in the layout. Older links have the handle.
         $fields = [];
+        $typeHandle = $value['linkTypeHandle'] ?? $value['handle'] ?? null;
         foreach ((array)($fieldAudit->rawSettings['linkTypes'] ?? []) as $linkType) {
+            if ($typeHandle !== null && ($linkType['handle'] ?? null) !== $typeHandle) {
+                continue;
+            }
+
             foreach ((array)($linkType['layoutConfig']['tabs'] ?? []) as $tab) {
                 foreach ((array)($tab['elements'] ?? []) as $layoutElement) {
                     $field = isset($layoutElement['fieldUid']) ? $this->findFieldByUid($layoutElement['fieldUid']) : null;
@@ -1187,10 +1192,13 @@ class ContentMigrationService extends Component
     {
         if ($field === null) {
             // Without the field there is no default to compare with. The form adds these to numbers and dates.
+            if (is_array($stored) && isset($stored['locale']) && is_numeric($stored['value'] ?? null)) {
+                return true;
+            }
             $stored = is_array($stored) ? array_diff_key($stored, ['locale' => true, 'timezone' => true]) : [$stored];
             $isFilled = false;
             array_walk_recursive($stored, static function(mixed $item) use (&$isFilled): void {
-                $isFilled = $isFilled || !empty($item);
+                $isFilled = $isFilled || $item === '0' || !empty($item);
             });
 
             return $isFilled;
@@ -1483,8 +1491,11 @@ class ContentMigrationService extends Component
             $error = null;
             $normalized = is_scalar($value) ? $linkType->normalizeValue((string)$value) : '';
             // Craft puts a `+` in place of a space, which makes it another address. Older versions also do that in phone numbers.
-            if (is_scalar($value) && str_contains($linkType->normalizeValue('0 0'), '+')) {
-                $conversion['valueWithPlus'] = $normalized;
+            if (is_string($value) && str_contains($value, ' ') && str_contains($linkType->normalizeValue('0 0'), '+')) {
+                // Earlier Linkit copies already escaped spaces in URLs and phone numbers.
+                if ($sourceKind !== 'linkit' || !in_array($type, ['url', 'tel'], true)) {
+                    $conversion['valueWithPlus'] = $normalized;
+                }
                 $normalized = $linkType->normalizeValue(str_replace(' ', $type === 'tel' ? '-' : '%20', (string)$value));
             }
             if (
