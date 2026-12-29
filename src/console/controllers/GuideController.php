@@ -5,6 +5,8 @@ namespace luremo\linkmigrator\console\controllers;
 use Craft;
 use craft\base\ElementInterface;
 use craft\console\Controller;
+use craft\elements\Category;
+use craft\elements\Entry;
 use craft\helpers\Console;
 use luremo\linkmigrator\LinkMigrator;
 use luremo\linkmigrator\models\AuditResult;
@@ -13,6 +15,7 @@ use luremo\linkmigrator\models\FieldAudit;
 use luremo\linkmigrator\models\FieldPlan;
 use luremo\linkmigrator\services\AgentPromptService;
 use luremo\linkmigrator\services\ContentMigrationService;
+use yii\base\InvalidConfigException;
 use yii\console\ExitCode;
 
 /**
@@ -604,6 +607,7 @@ class GuideController extends Controller
         $this->isBlockedByRevision = false;
         $this->isBlockedByTrashedRevision = false;
         $this->revisionIds = [];
+        $isInDeletedSource = false;
         $problems = $this->problems($result);
         foreach ($problems as $message => $items) {
             $this->stdout("\n  $message", Console::FG_YELLOW);
@@ -619,10 +623,13 @@ class GuideController extends Controller
                     continue;
                 }
                 $root = $this->rootElement($element);
+                $isGone = $this->deletedSource($root) !== null;
+                $isInDeletedSource = $isInDeletedSource || $isGone;
                 if ($root->getIsRevision()) {
                     $revisions[] = $this->describe($element);
                     $this->revisionIds[] = (int)$item['elementId'];
-                    if ($this->needsAnEdit($item['warnings'] ?? [])) {
+                    // Without its section, removing its revisions does not release the field.
+                    if (!$isGone && $this->needsAnEdit($item['warnings'] ?? [])) {
                         // Craft does not find the revisions of something in the trash when it prunes them.
                         if ($root->trashed) {
                             $this->isBlockedByTrashedRevision = true;
@@ -649,6 +656,9 @@ class GuideController extends Controller
         }
         if ($this->isBlockedByTrashedRevision) {
             $this->line("\n  An old revision of something in the trash stays when you remove old revisions. If you do not need that item, back up the database and delete it permanently from the trash. Otherwise, restore it first and run the guide again.");
+        }
+        if ($isInDeletedSource) {
+            $this->line("\n  An entry of a deleted section, or a category of a deleted group, cannot be edited or restored, and removing old revisions does not help. Craft deletes it for good a while after its section or group was deleted, by default 30 days (`softDeleteDuration`). Run the guide again after that.");
         }
         $this->line('');
         return $problems;
@@ -751,19 +761,41 @@ class GuideController extends Controller
     private function describe(ElementInterface $element): string
     {
         $root = $this->rootElement($element);
-        $label = "“{$root->getUiLabel()}”";
+        $deletedSource = $this->deletedSource($root);
+        $label = '“' . ($deletedSource !== null ? $root : $root->getUiLabel()) . '”';
         if ($root !== $element) {
             $label .= ', in a nested ' . $element::lowerDisplayName();
         }
         if (Craft::$app->getIsMultiSite()) {
             $label .= ", site {$element->getSite()->handle}";
         }
+        if ($deletedSource !== null) {
+            $label .= ", in a deleted $deletedSource";
+        }
 
         return match (true) {
             $root->getIsRevision() => "$label, an old revision" . ($root->trashed ? ' of something in the trash' : ''),
             $root->trashed => "$label, in the trash",
-            default => $label . ($root->getIsDraft() ? ', a draft' : '') . '  ' . $root->getCpEditUrl(),
+            default => $label . ($root->getIsDraft() ? ', a draft' : '') . ($deletedSource !== null ? '' : '  ' . $root->getCpEditUrl()),
         };
+    }
+
+    /**
+     * Craft keeps what was in a deleted section or category group for a while, but throws when you ask for its label
+     * or edit URL.
+     */
+    private function deletedSource(ElementInterface $element): ?string
+    {
+        try {
+            match (true) {
+                $element instanceof Entry => $element->getSection(),
+                $element instanceof Category => $element->getGroup(),
+                default => null,
+            };
+            return null;
+        } catch (InvalidConfigException) {
+            return $element instanceof Category ? 'category group' : 'section';
+        }
     }
 
     private function rootElement(ElementInterface $element): ElementInterface
