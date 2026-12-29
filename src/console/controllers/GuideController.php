@@ -9,6 +9,7 @@ use craft\helpers\Console;
 use luremo\linkmigrator\LinkMigrator;
 use luremo\linkmigrator\models\AuditResult;
 use luremo\linkmigrator\models\ContentMigrationResult;
+use luremo\linkmigrator\models\FieldAudit;
 use luremo\linkmigrator\models\FieldPlan;
 use yii\console\ExitCode;
 
@@ -40,7 +41,7 @@ class GuideController extends Controller
     }
 
     /**
-     * Migrates Hyper and Typed Link fields to Craft's Link field, one confirmed step at a time.
+     * Migrates Hyper, Typed Link and Linkit fields to Craft's Link field, one confirmed step at a time.
      *
      * Run it again at any time to continue. Without an interactive terminal it only shows
      * how far each field is.
@@ -57,10 +58,10 @@ class GuideController extends Controller
 
         if ($this->audit->fields === []) {
             if ($this->field !== null) {
-                $this->failure("There is no Hyper or Typed Link field with the handle `{$this->field}`.");
+                $this->failure("There is no Hyper, Typed Link or Linkit field with the handle `{$this->field}`.");
                 return ExitCode::UNSPECIFIED_ERROR;
             }
-            $this->success('There are no Hyper or Typed Link fields here.');
+            $this->success('There are no Hyper, Typed Link or Linkit fields here.');
             return ExitCode::OK;
         }
 
@@ -277,7 +278,10 @@ class GuideController extends Controller
         $audit = LinkMigrator::$plugin->getAudit();
         $handles = array_merge(...array_map(static fn(FieldPlan $plan) => $plan->field->templateHandles(), $plans));
         $changes = [];
-        foreach ($audit->findMismatchReferences(array_values(array_unique($handles))) as $item) {
+        foreach ($audit->findMismatchReferences(
+            array_values(array_unique($handles)),
+            $audit->linkitHandles(array_map(static fn(FieldPlan $plan) => $plan->field, $plans)),
+        ) as $item) {
             $changes[$this->relativePath($item['file']) . ':' . $item['line']][$item['snippet']][] = "`{$item['pattern']}` becomes {$item['replacement']}";
         }
 
@@ -487,7 +491,7 @@ class GuideController extends Controller
     {
         foreach ($this->plans as $plan) {
             $field = $plan->field;
-            $source = $field->sourceKind === 'typed-link' ? 'Typed Link' : 'Hyper';
+            $source = FieldAudit::SOURCE_LABELS[$field->sourceKind];
             $this->line(sprintf('  %s (%s): %s', $field->handle, $source, match ($plan->step) {
                 FieldPlan::STEP_UNUSED => 'not in any field layout, nothing to migrate',
                 FieldPlan::STEP_UNSUPPORTED => 'cannot be migrated. ' . implode(' ', $field->mapping->unsupportedReasons),

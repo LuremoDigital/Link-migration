@@ -86,6 +86,91 @@ final class MappingStrategyServiceTest extends TestCase
         self::assertSame(['customTypeFallback'], $decision->lossyAttributes);
     }
 
+    public function testMapsHyperSmsLinksWhenCraftHasTheType(): void
+    {
+        $decision = $this->service()->decide([], ['url', 'sms'], false, [], capabilities: ['sms' => true]);
+        self::assertSame(MappingDecision::STATUS_SUPPORTED, $decision->status);
+        self::assertSame(['url', 'sms'], $decision->craftLinkTypes);
+
+        $decision = $this->service()->decide([], ['url', 'sms'], false, [], capabilities: ['sms' => false]);
+        self::assertSame(MappingDecision::STATUS_PARTIAL, $decision->status);
+        self::assertSame(['url'], $decision->craftLinkTypes);
+        self::assertStringContainsString('"sms"', $decision->unsupportedReasons[0]);
+    }
+
+    public function testMapsProductLinksWhenCommerceHasTheType(): void
+    {
+        foreach (['hyper' => 'product', 'typed-link' => 'craftcommerce-product', 'linkit' => 'product'] as $sourceKind => $type) {
+            $decision = $this->service()->decide([], ['url', $type], false, [], $sourceKind, [], ['product' => true]);
+            self::assertSame(['url', 'product'], $decision->craftLinkTypes, $sourceKind);
+            self::assertSame(MappingDecision::STATUS_SUPPORTED, $decision->status, $sourceKind);
+
+            $decision = $this->service()->decide([], ['url', $type], false, [], $sourceKind, [], ['product' => false]);
+            self::assertSame(['url'], $decision->craftLinkTypes, $sourceKind);
+            self::assertSame(MappingDecision::STATUS_PARTIAL, $decision->status, $sourceKind);
+            self::assertStringContainsString("\"$type\"", implode([...$decision->warnings, ...$decision->unsupportedReasons]), $sourceKind);
+        }
+
+        $variant = $this->service()->decide([], ['variant'], false, [], capabilities: ['product' => true]);
+        self::assertSame(MappingDecision::STATUS_UNSUPPORTED, $variant->status);
+    }
+
+    public function testKeepsTypedLinkProductSourceRestrictions(): void
+    {
+        $decide = fn(mixed $sources): MappingDecision => $this->service()->decide(
+            ['typeSettings' => ['craftCommerce-product' => ['enabled' => true, 'sources' => $sources]]],
+            ['craftcommerce-product'],
+            false,
+            [],
+            'typed-link',
+            ['product' => ['*', 'productType:mugs', 'productType:shirts']],
+            ['product' => true],
+        );
+
+        self::assertSame(['sources' => ['productType:mugs']], $decide(['productType:mugs'])->typeSettings['product']);
+        self::assertSame(['sources' => '*'], $decide('*')->typeSettings['product']);
+
+        $narrowed = $decide(['productType:mugs', 'productType:removed']);
+        self::assertSame(['sources' => ['productType:mugs']], $narrowed->typeSettings['product']);
+        self::assertStringContainsString('narrowed', $narrowed->warnings[0]);
+
+        $stale = $decide(['productType:removed']);
+        self::assertSame(MappingDecision::STATUS_UNSUPPORTED, $stale->status);
+        self::assertStringContainsString('no longer exist', $stale->unsupportedReasons[0]);
+    }
+
+    public function testKeepsLinkitProductSourceRestrictions(): void
+    {
+        $decide = fn(mixed $sources): MappingDecision => $this->service()->decide(
+            ['types' => ['presseddigital\\linkit\\models\\Product' => ['enabled' => '1', 'sources' => $sources]]],
+            ['product'],
+            false,
+            [],
+            'linkit',
+            ['product' => ['*', 'productType:mugs']],
+            ['product' => true],
+        );
+
+        self::assertSame(['sources' => ['productType:mugs']], $decide(['productType:mugs'])->typeSettings['product']);
+        self::assertSame(['sources' => '*'], $decide('*')->typeSettings['product']);
+        self::assertSame(MappingDecision::STATUS_UNSUPPORTED, $decide(['productType:removed'])->status);
+    }
+
+    public function testReportsHyperProductSourceRestrictions(): void
+    {
+        $decide = fn(array $linkType): MappingDecision => $this->service()->decide(
+            ['linkTypes' => [$linkType + ['type' => 'verbb\\hyper\\links\\Product']]],
+            ['product'],
+            false,
+            [],
+            capabilities: ['product' => true],
+        );
+
+        self::assertStringContainsString('limits which products', $decide(['sources' => ['productType:mugs']])->warnings[0]);
+        self::assertSame([], $decide(['sources' => '*'])->warnings);
+        self::assertSame([], $decide([])->warnings);
+    }
+
     public function testCustomFieldLayoutsRequireBackupAndPartialReview(): void
     {
         $decision = $this->service()->decide([], ['asset'], false, ['asset' => ['foo']]);
@@ -327,6 +412,139 @@ final class MappingStrategyServiceTest extends TestCase
 
         self::assertSame(MappingDecision::STATUS_UNSUPPORTED, $decision->status);
         self::assertStringContainsString('no longer exist', $decision->unsupportedReasons[0]);
+    }
+
+    public function testMapsALinkitFieldWithDefaultSettings(): void
+    {
+        $decision = $this->decideLinkit(['Email' => ['enabled' => ''], 'Url' => ['enabled' => '1', 'customLabel' => '', 'customPlaceholder' => '']]);
+
+        self::assertSame(MappingDecision::STATUS_PARTIAL, $decision->status);
+        self::assertSame(['url'], $decision->craftLinkTypes);
+        self::assertFalse($decision->showLabelField);
+        self::assertSame([], $decision->advancedFields);
+        self::assertSame(
+            ['allowRootRelativeUrls' => true, 'allowAnchors' => true, 'allowCustomSchemes' => true],
+            $decision->typeSettings['url'],
+        );
+        self::assertCount(1, $decision->warnings);
+        self::assertStringContainsString('`@web`', $decision->warnings[0]);
+    }
+
+    public function testRefusesALinkitFieldWithoutTypesThatCanMove(): void
+    {
+        // A new Linkit field has every type off until someone turns one on.
+        $decision = $this->decideLinkit(['Url' => ['enabled' => ''], 'Entry' => ['enabled' => '', 'sources' => '*']]);
+        self::assertSame(MappingDecision::STATUS_UNSUPPORTED, $decision->status);
+        self::assertSame(['Linkit field has no enabled link types.'], $decision->unsupportedReasons);
+
+        $decision = $this->decideLinkit(['User' => ['enabled' => '1'], 'Product' => ['enabled' => '1']]);
+        self::assertSame(MappingDecision::STATUS_UNSUPPORTED, $decision->status);
+        self::assertCount(2, $decision->unsupportedReasons);
+    }
+
+    public function testMapsAllLinkitTypesAndReportsTheOnesThatCannotMove(): void
+    {
+        $decision = $this->decideLinkit([
+            'Email' => ['enabled' => '1'],
+            'Phone' => ['enabled' => '1', 'customPlaceholder' => 'Number'],
+            'Url' => ['enabled' => '1', 'allowAlias' => '', 'allowHash' => '', 'allowMailto' => '', 'allowPaths' => ''],
+            'Twitter' => ['enabled' => '1'],
+            'Facebook' => ['enabled' => '1'],
+            'Instagram' => ['enabled' => '1'],
+            'LinkedIn' => ['enabled' => '1'],
+            'Entry' => ['enabled' => '1', 'customLabel' => 'Page'],
+            'Category' => ['enabled' => '1', 'sources' => '*', 'customSelectionLabel' => 'Pick'],
+            'Asset' => ['enabled' => '1', 'sources' => '*'],
+            'User' => ['enabled' => '1', 'sources' => '*'],
+        ], ['allowCustomText' => '1', 'allowTarget' => '1']);
+
+        self::assertSame(MappingDecision::STATUS_PARTIAL, $decision->status);
+        self::assertSame(['email', 'tel', 'url', 'entry', 'category', 'asset'], $decision->craftLinkTypes);
+        self::assertSame([], $decision->unsupportedReasons);
+        self::assertTrue($decision->showLabelField);
+        self::assertSame(['target', 'rel'], $decision->advancedFields);
+        self::assertArrayNotHasKey('url', $decision->typeSettings);
+        self::assertSame([
+            'Custom or unsupported Linkit link type "user" requires manual review.',
+            'These Linkit link types become URL links, which accept any address: twitter, facebook, instagram, linkedin.',
+            'Linkit customPlaceholder has no equivalent native Link field setting.',
+            'Linkit customLabel has no equivalent native Link field setting.',
+            'Linkit customSelectionLabel has no equivalent native Link field setting.',
+        ], $decision->warnings);
+    }
+
+    public function testKeepsLinkitSourceRestrictions(): void
+    {
+        $available = ['entry' => ['section:news', 'section:pages']];
+
+        $decision = $this->decideLinkit(['Entry' => ['enabled' => '1', 'sources' => ['section:news']]], [], $available);
+        self::assertSame(['sources' => ['section:news']], $decision->typeSettings['entry']);
+        self::assertSame(MappingDecision::STATUS_SUPPORTED, $decision->status);
+
+        $decision = $this->decideLinkit(['Entry' => ['enabled' => '1', 'sources' => ['section:news', 'section:gone']]], [], $available);
+        self::assertSame(['sources' => ['section:news']], $decision->typeSettings['entry']);
+        self::assertStringContainsString('Linkit entry source restrictions were narrowed', $decision->warnings[0]);
+
+        // Linkit shows all sources if it has no setting for them.
+        $decision = $this->decideLinkit(['Entry' => ['enabled' => '1']], [], $available);
+        self::assertSame(['sources' => '*'], $decision->typeSettings['entry']);
+
+        foreach ([['section:gone'], ''] as $sources) {
+            $decision = $this->decideLinkit(['Entry' => ['enabled' => '1', 'sources' => $sources], 'Url' => ['enabled' => '1']], [], $available);
+            self::assertSame(MappingDecision::STATUS_UNSUPPORTED, $decision->status);
+            self::assertStringContainsString('Linkit entry source restrictions no longer exist', $decision->unsupportedReasons[0]);
+        }
+    }
+
+    public function testOffersALinkitDefaultTextWithoutCustomText(): void
+    {
+        self::assertTrue($this->decideLinkit(['Email' => ['enabled' => '1']], ['defaultText' => 'Read more'])->showLabelField);
+    }
+
+    public function testNamesWhatOlderCraftVersionsCannotStoreForLinkit(): void
+    {
+        $decision = $this->decideLinkit(['Url' => ['enabled' => '1', 'allowAlias' => '']], ['allowTarget' => '1'], [], [
+            'advancedFields' => false,
+            'targetField' => true,
+            'allowRootRelativeUrls' => true,
+            'allowAnchors' => true,
+        ]);
+
+        self::assertTrue($decision->showTargetField);
+        self::assertSame([], $decision->advancedFields);
+        self::assertSame(['allowRootRelativeUrls' => true, 'allowAnchors' => true], $decision->typeSettings['url']);
+        self::assertCount(2, $decision->warnings);
+        self::assertStringContainsString('Linkit automatic noreferrer', $decision->warnings[0]);
+        self::assertStringContainsString('`mailto:`', $decision->warnings[1]);
+    }
+
+    public function testDoesNotMistakeATypeOfAnotherPluginForALinkitType(): void
+    {
+        self::assertSame('url', MappingStrategyService::linkitType('presseddigital\\linkit\\models\\Url'));
+        self::assertSame('entry', MappingStrategyService::linkitType('fruitstudios\\linkit\\models\\Entry'));
+        self::assertSame('acme\\models\\Url', MappingStrategyService::linkitType('acme\\models\\Url'));
+    }
+
+    private function decideLinkit(array $types, array $settings = [], array $sources = [], array $capabilities = [
+        'allowRootRelativeUrls' => true,
+        'allowAnchors' => true,
+        'allowCustomSchemes' => true,
+    ]): MappingDecision {
+        $typeSettings = [];
+        foreach ($types as $type => $config) {
+            $typeSettings["presseddigital\\linkit\\models\\$type"] = $config;
+        }
+        $enabled = array_keys(array_filter($types, static fn(array $config) => !empty($config['enabled'])));
+
+        return $this->service()->decide(
+            ['types' => $typeSettings, ...$settings],
+            array_map('strtolower', $enabled),
+            false,
+            [],
+            'linkit',
+            $sources,
+            $capabilities,
+        );
     }
 
     private function service(): MappingStrategyService

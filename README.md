@@ -5,7 +5,7 @@
 <h1 align="center">Link Migrator</h1>
 
 <p align="center">
-  Move your Hyper or Typed Link fields to Craft's own Link field with one guided command.
+  Move your Hyper, Typed Link or Linkit fields to Craft's own Link field with one guided command.
 </p>
 
 <p align="center">
@@ -17,7 +17,7 @@
 
 ---
 
-Does your Craft 5 site use [Verbb Hyper](https://plugins.craftcms.com/hyper) or [Typed Link Field](https://plugins.craftcms.com/typedlinkfield), and do you want to use Craft's built-in Link field instead? Link Migrator adds the new fields, copies the links into them, and removes the old fields from your entry forms.
+Does your Craft 5 site use [Verbb Hyper](https://plugins.craftcms.com/hyper), [Typed Link Field](https://plugins.craftcms.com/typedlinkfield) or [Linkit](https://plugins.craftcms.com/linkit), and do you want to use Craft's built-in Link field instead? Link Migrator adds the new fields, copies the links into them, and removes the old fields from your entry forms.
 
 You run one command in a terminal:
 
@@ -32,9 +32,9 @@ Link Migrator is free.
 ## Before you start
 
 - You need Craft 5.5 or later and PHP 8.2 or later. Craft 5.6 or later is better: older versions have no place for things like a link's title, class or `rel`.
-- Keep Hyper or Typed Link Field installed and enabled until every field is switched over in every environment.
+- Keep Hyper, Typed Link Field or Linkit installed and enabled until every field is switched over in every environment.
 - Back up your database and commit `config/project`. The guide also offers a database backup before it changes anything.
-- Try it on a copy of your site first. The whole migration was tested with Hyper 2.3.19 and 3.4.0, and with Typed Link Field 3.0.0-beta.
+- Try it on a copy of your site first. The whole migration was tested with Hyper 2.3.19 and 3.4.0, with Typed Link Field 3.0.0-beta, and with Linkit 5.0.0.
 
 ## Install
 
@@ -68,7 +68,7 @@ Editors keep using the source field until the switch. The native one is labeled 
 Add these fields now? (yes|no) [no]:
 ```
 
-The *source field* is your Hyper or Typed Link field. The *native field* is the Craft Link field that replaces it.
+The *source field* is your Hyper, Typed Link or Linkit field. The *native field* is the Craft Link field that replaces it.
 
 1. **Check.** The guide lists your link fields and says what each one needs.
 2. **Add the native fields.** Each source field gets a native field next to it. Editors keep using the source field for now.
@@ -83,7 +83,7 @@ You can stop at any question and run the same command again later. It continues 
 1. Check the pages that show links.
 2. Commit `config/project` together with your template changes.
 3. When everything works everywhere, delete the old fields under **Settings → Fields**. This cannot be undone, so keep a database backup.
-4. Uninstall Hyper or Typed Link Field once none of your fields use it, and then Link Migrator.
+4. Uninstall Hyper, Typed Link Field or Linkit once none of your fields use it, and then Link Migrator.
 
 ## Staging and production
 
@@ -110,17 +110,20 @@ Does your site also run somewhere else? The new fields travel with your project 
 
 ## What does not move by itself
 
-URL, entry, asset, category, email and phone links move with their text and settings, as far as your Craft version supports them. These cases need your attention:
+URL, entry, asset, category, Commerce product, email, phone and SMS links move with their text and settings, as far as your Craft version supports them. Linkit's Twitter, Facebook, Instagram and LinkedIn links become URL links. These cases need your attention:
 
 | What you have | What happens | What you can do |
 | --- | --- | --- |
 | A field that allows multiple links | The field is skipped. Craft's Link field holds one link. | Rebuild it yourself, for example as a Matrix field with a Link field in it. Or keep the source plugin installed. |
 | A field that is used more than once in the same field layout | The field is skipped. | Give each place its own field first. |
 | A field that is also used inside Hyper links or Vizy blocks | The field is skipped. | Use a field of its own there, and keep the source plugin installed. |
-| Links to users, sites or products, embeds, SMS links and link types from other plugins | They hold up their field. A field that only allows such types is skipped. | Replace the link with a supported type, such as URL. |
-| Hyper links with custom fields | They hold up their field, even if the custom fields are empty. | Store the data somewhere else, and replace the link with one of a link type without custom fields. |
+| Links to users, sites or product variants, embeds and link types from other plugins | They hold up their field. A field that only allows such types is skipped. | Replace the link with a supported type, such as URL. |
+| Links to Commerce products, on a Commerce version before 5.1 | They hold up their field. | Update Commerce, or replace the link. |
+| SMS links, on a Craft version before 5.7 or if the native field does not allow them | They hold up their field. | Update Craft, or turn on **SMS** in the settings of the native field. Then run the guide again. |
+| Hyper links with something in their custom fields | They hold up their field. A switch that is off or a number `0` counts too. | Store the data somewhere else, and empty the custom fields. If a field cannot be emptied, replace the link with one of a link type without custom fields. |
 | Hyper links with custom attributes, such as `data-track` | They hold up their field, except in old revisions. There, the attributes are missing if someone restores the revision. | Add the attributes in your template if you need them, and remove them from the link. |
 | Links with a text but no destination, such as Hyper's Passive type | They hold up their field, except in old revisions. There, the guide shows the texts, and they are missing if someone restores the revision. | Give the link a destination, or move the text to another field and clear the link. |
+| Linkit links that start with an alias, such as `@web` | They hold up their field. | Replace the alias with a full address or a path. |
 | Links to something that was deleted | They are copied with their text and lead nowhere, as before. In a Typed Link field, a link to something that was deleted for good counts as a link without a destination. | Repair them now or later. |
 
 “Holds up” means that the field cannot be switched over until you fix the link and run the guide again. Your other fields can go ahead.
@@ -161,6 +164,6 @@ Without an interactive terminal, the guide changes nothing and only shows how fa
 - [Report a bug](https://github.com/LuremoDigital/Link-migration/issues). Include your Craft, PHP and source plugin versions, and the JSON report from `storage/runtime/link-migrator/`. Reports can contain content from your site, so check them before you share them.
 - [Changelog](CHANGELOG.md)
 
-Link Migrator is released under the [MIT License](LICENSE.txt). It is not affiliated with Verbb, which makes Hyper, or with the makers of Typed Link Field.
+Link Migrator is released under the [MIT License](LICENSE.txt). It is not affiliated with Verbb, which makes Hyper, or with the makers of Typed Link Field and Linkit.
 
 <p align="center">Built by <a href="https://github.com/LuremoDigital">Luremo</a> for the Craft CMS community.</p>

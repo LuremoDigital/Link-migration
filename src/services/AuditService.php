@@ -38,7 +38,7 @@ class AuditService extends Component
         [
             'pattern' => 'customText',
             'replacement' => 'label',
-            'reason' => 'Typed Link `customText` maps to Craft LinkData `label`.',
+            'reason' => 'The source `customText` maps to Craft LinkData `label`.',
             'sourceScoped' => true,
         ],
         [
@@ -64,8 +64,64 @@ class AuditService extends Component
         [
             'pattern' => 'getLink(',
             'replacement' => '.link; rewrite calls that pass text or attributes',
-            'reason' => 'Craft LinkData can render a link, but it does not accept Typed Link or Hyper text/attribute arguments.',
+            'reason' => 'Craft LinkData can render a link, but it does not accept the text/attribute arguments of the source plugin.',
             'argumentsOnly' => true,
+            'sourceScoped' => true,
+        ],
+        [
+            'pattern' => 'link(',
+            'replacement' => '.link; rewrite calls that pass attributes, for example with `tag(\'a\', {...})`',
+            'reason' => 'Craft LinkData ignores the attributes that Linkit accepts here.',
+            'argumentsOnly' => true,
+            'sourceScoped' => true,
+        ],
+        [
+            'pattern' => 'getLinkPreview(',
+            'replacement' => '.link',
+            'reason' => 'Craft LinkData does not provide Linkit’s link preview.',
+            'aliases' => ['.linkPreview'],
+            'sourceScoped' => true,
+        ],
+        [
+            'pattern' => 'getBaseLinkAttributes(',
+            'replacement' => '.attributes (Craft 5.9+), which also holds the `href`, or .target and .rel',
+            'reason' => 'Craft LinkData does not provide Linkit’s base link attributes.',
+            'aliases' => ['.baseLinkAttributes'],
+            'sourceScoped' => true,
+        ],
+        [
+            'pattern' => 'getTargetString(',
+            'replacement' => '.target, which is empty instead of `_self` for links in the same tab',
+            'reason' => 'Craft LinkData does not provide Linkit’s target string.',
+            'aliases' => ['.targetString'],
+            'sourceScoped' => true,
+        ],
+        [
+            'pattern' => 'getTypeHandle(',
+            'replacement' => '.type, which is `tel` for phone links and `url` for social links',
+            'reason' => 'Craft LinkData exposes its short type handle through `.type`.',
+            'aliases' => ['.typeHandle'],
+            'sourceScoped' => true,
+        ],
+        [
+            'pattern' => 'isAvailable(',
+            'replacement' => '.url, and check .element.status if links to disabled elements must stay hidden',
+            'reason' => 'Craft LinkData does not provide Linkit’s availability check, and also renders links to disabled elements.',
+            'aliases' => ['.available'],
+            'sourceScoped' => true,
+        ],
+        [
+            'pattern' => 'getEntry(',
+            'replacement' => '.element',
+            'reason' => 'Craft LinkData has one property for the linked element, whatever its type.',
+            'aliases' => ['.entry', 'getAsset(', '.asset', 'getCategory(', '.category', 'getUser(', '.user', 'getProduct(', '.product'],
+            'sourceScoped' => true,
+        ],
+        [
+            'pattern' => 'getOwner(',
+            'replacement' => 'use the owner element itself',
+            'reason' => 'Craft LinkData does not expose the element that Linkit gives as the owner of the link.',
+            'aliases' => ['.owner'],
             'sourceScoped' => true,
         ],
         [
@@ -88,7 +144,7 @@ class AuditService extends Component
             'sourceScoped' => true,
         ],
         [
-            'pattern' => 'hasElement(',
+            'pattern' => 'hasElement',
             'replacement' => 'if link.element',
             'reason' => 'Craft LinkData does not provide `hasElement()`; check `.element` directly.',
             'sourceScoped' => true,
@@ -254,12 +310,12 @@ class AuditService extends Component
         ],
         [
             'pattern' => 'verbb\\hyper\\links\\',
-            'replacement' => 'entry, asset, category, email, tel, url',
+            'replacement' => 'entry, asset, category, product, email, tel, sms, url',
             'reason' => 'Hyper type checks often use class names; Craft LinkData `.type` uses short handles.',
         ],
         [
             'pattern' => 'verbb\\\\hyper\\\\links\\\\',
-            'replacement' => 'entry, asset, category, email, tel, url',
+            'replacement' => 'entry, asset, category, product, email, tel, sms, url',
             'reason' => 'Escaped Hyper class-name checks in PHP strings must be rewritten to Craft LinkData short handles.',
         ],
         [
@@ -276,6 +332,18 @@ class AuditService extends Component
             'pattern' => 'typedlinkfield',
             'replacement' => 'Craft LinkData APIs',
             'reason' => 'Legacy Typed Link plugin references must be rewritten for Craft LinkData.',
+        ],
+        [
+            'pattern' => 'presseddigital\\linkit',
+            'replacement' => 'craft\\fields\\data\\LinkData, or its `.type` for type checks',
+            'reason' => 'Linkit class references must be rewritten for Craft LinkData.',
+            'aliases' => ['fruitstudios\\linkit'],
+        ],
+        [
+            'pattern' => 'presseddigital\\\\linkit',
+            'replacement' => 'craft\\fields\\data\\LinkData, or its `.type` for type checks',
+            'reason' => 'Escaped Linkit class references must be rewritten for Craft LinkData.',
+            'aliases' => ['fruitstudios\\\\linkit'],
         ],
     ];
 
@@ -340,12 +408,12 @@ class AuditService extends Component
                     $multi,
                     $fieldLayouts,
                     $sourceKind,
-                    $sourceKind === 'typed-link' ? $this->availableTypedLinkSources() : [],
+                    $sourceKind !== 'hyper' ? $this->availableTypedLinkSources() : [],
                     $this->nativeLinkCapabilities(),
                 );
             if (!$sourcePluginAvailable) {
                 $audit->mapping->status = MappingDecision::STATUS_UNSUPPORTED;
-                $audit->mapping->unsupportedReasons[] = ($sourceKind === 'typed-link' ? 'Typed Link Field' : 'Hyper') . ' is not installed and enabled, so its values cannot be hydrated for migration.';
+                $audit->mapping->unsupportedReasons[] = FieldAudit::PLUGIN_NAMES[$sourceKind] . ' is not installed and enabled, so its values cannot be hydrated for migration.';
             }
             foreach ($this->layoutHandles($audit->containers, $audit->uid) as $handles) {
                 array_push($audit->layoutHandles, ...$handles);
@@ -373,7 +441,7 @@ class AuditService extends Component
         $result->codeReferences = $this->findCodeReferences();
         $result->mismatchReferences = $this->findMismatchReferences(array_values(array_unique(array_merge(
             ...array_map(static fn(FieldAudit $field) => $field->templateHandles(), $result->fields),
-        ))));
+        ))), $this->linkitHandles($result->fields));
         $result->notes = [
             'Source plugins must remain installed and enabled during content migration so existing field values can still be hydrated.',
             'Content migration should be rerun in each environment because content is environment-specific.',
@@ -422,6 +490,13 @@ class AuditService extends Component
             return 'typed-link';
         }
 
+        if (array_intersect([$storedType, $field::class], [
+            'presseddigital\\linkit\\fields\\LinkitField',
+            'fruitstudios\\linkit\\fields\\LinkitField',
+        ]) !== []) {
+            return 'linkit';
+        }
+
         return (
             is_a($field, 'verbb\\hyper\\fields\\HyperField', true)
             || is_a($field, 'verbb\\hyper\\fields\\Hyper', true)
@@ -465,11 +540,18 @@ class AuditService extends Component
             foreach ((array)($settings['typeSettings'] ?? []) as $type => $typeSettings) {
                 // With all types on, Typed Link ignores the switch of each type, which is off by default.
                 if ($enableAll || (((array)$typeSettings)['enabled'] ?? false) === true) {
-                    $types[] = $this->normalizeHyperType((string)$type);
+                    $types[] = MappingStrategyService::hyperType((string)$type);
                 }
             }
 
             return array_values(array_unique(array_filter($types)));
+        }
+
+        if ($sourceKind === 'linkit') {
+            // Linkit stores the switch of each type as `1` or an empty string.
+            $enabled = array_filter((array)($settings['types'] ?? []), static fn($type) => !empty(((array)$type)['enabled']));
+
+            return array_map(MappingStrategyService::linkitType(...), array_keys($enabled));
         }
 
         $types = $settings['linkTypes'] ?? $settings['types'] ?? [];
@@ -477,47 +559,34 @@ class AuditService extends Component
 
         foreach ((array)$types as $key => $type) {
             if (is_string($type)) {
-                $handles[] = $this->normalizeHyperType($type);
+                $handles[] = MappingStrategyService::hyperType($type);
             } elseif (is_array($type) && isset($type['type'])) {
                 if (($type['enabled'] ?? true) === false) {
                     continue;
                 }
 
-                $handles[] = $this->normalizeHyperType((string)$type['type']);
+                $handles[] = MappingStrategyService::hyperType((string)$type['type']);
+                // Hyper has no SMS type of its own: it turns the SMS type of a Craft Link field into a URL type with this name.
+                if (end($handles) === 'url' && in_array('sms', array_map('strtolower', [(string)($type['handle'] ?? ''), (string)($type['label'] ?? '')]), true)) {
+                    $handles[] = 'sms';
+                }
             } elseif (is_array($type)) {
                 if (($type['enabled'] ?? true) === false) {
                     continue;
                 }
 
-                foreach (['handle', 'class'] as $typeKey) {
+                foreach (['class', 'handle'] as $typeKey) {
                     if (isset($type[$typeKey]) && is_string($type[$typeKey])) {
-                        $handles[] = $this->normalizeHyperType($type[$typeKey]);
+                        $handles[] = MappingStrategyService::hyperType($type[$typeKey]);
                         break;
                     }
                 }
             } elseif ($type !== false && is_string($key)) {
-                $handles[] = $this->normalizeHyperType($key);
+                $handles[] = MappingStrategyService::hyperType($key);
             }
         }
 
         return array_values(array_unique(array_filter($handles)));
-    }
-
-    private function normalizeHyperType(string $type): string
-    {
-        $type = strtolower($type);
-        $type = preg_replace('/^.*\\\\/', '', $type);
-
-        return match ($type) {
-            'asset' => 'asset',
-            'category' => 'category',
-            'email' => 'email',
-            'entry' => 'entry',
-            'phone' => 'phone',
-            'tel' => 'tel',
-            'url' => 'url',
-            default => $type,
-        };
     }
 
     private function decodeSettings(mixed $settings): array
@@ -566,6 +635,8 @@ class AuditService extends Component
             'allowRootRelativeUrls' => property_exists(Url::class, 'allowRootRelativeUrls'),
             'allowAnchors' => property_exists(Url::class, 'allowAnchors'),
             'allowCustomSchemes' => property_exists(Url::class, 'allowCustomSchemes'),
+            'sms' => MappingStrategyService::supportsLinkType('sms'),
+            'product' => MappingStrategyService::supportsLinkType('product'),
         ];
     }
 
@@ -575,6 +646,7 @@ class AuditService extends Component
             'asset' => \craft\elements\Asset::class,
             'category' => \craft\elements\Category::class,
             'entry' => \craft\elements\Entry::class,
+            'product' => 'craft\\commerce\\elements\\Product',
         ];
         $available = [];
 
@@ -624,6 +696,7 @@ class AuditService extends Component
             'getElement(',
             'hasElement(',
             'Hyper',
+            'linkit',
         ];
 
         $references = [];
@@ -716,7 +789,23 @@ class AuditService extends Component
         return $references;
     }
 
-    public function findMismatchReferences(array $sourceFieldHandles = []): array
+    /**
+     * @param FieldAudit[] $fields
+     * @return string[] The handles that templates can reach the Linkit fields by
+     */
+    public function linkitHandles(array $fields): array
+    {
+        return array_values(array_unique(array_merge(...array_map(
+            static fn(FieldAudit $field) => $field->sourceKind === 'linkit' ? $field->templateHandles() : [],
+            $fields,
+        ))));
+    }
+
+    /**
+     * @param string[] $sourceFieldHandles
+     * @param string[] $linkitHandles Those of them that belong to a Linkit field
+     */
+    public function findMismatchReferences(array $sourceFieldHandles = [], array $linkitHandles = []): array
     {
         $matches = [];
 
@@ -729,7 +818,7 @@ class AuditService extends Component
                 $contents,
                 strtolower($fileInfo->getExtension()) === 'php',
             );
-            $sourceReferences = $this->sourceReferencesByLine($scanContents, $sourceFieldHandles);
+            $sourceReferences = $this->sourceReferencesByLine($scanContents, $sourceFieldHandles, $linkitHandles);
 
             foreach ($scanContents as $lineNumber => $line) {
                 foreach (self::MISMATCH_PATTERNS as $mismatch) {
@@ -748,6 +837,30 @@ class AuditService extends Component
                             'snippet' => trim($contents[$lineNumber]),
                         ];
                     }
+                }
+
+                if ($linkitHandles === []) {
+                    continue;
+                }
+                preg_match_all('/\{\{-?\s*([\w.]+)\s*(?:\|\s*raw\s*)?-?\}\}/', $line, $outputs, PREG_SET_ORDER | PREG_OFFSET_CAPTURE);
+                $state = $sourceReferences[$lineNumber];
+                $aliases = $state['linkit'];
+                $event = 0;
+                foreach ($outputs as [[$output, $offset], [$expression]]) {
+                    while (isset($state['events'][$event]) && $state['events'][$event]['offset'] <= $offset) {
+                        $aliases = $state['events'][$event++]['linkit'];
+                    }
+                    if (!$this->isLinkitObject($expression, $linkitHandles, $aliases)) {
+                        continue;
+                    }
+                    $matches[] = [
+                        'file' => $fileInfo->getPathname(),
+                        'line' => $lineNumber + 1,
+                        'pattern' => $output,
+                        'replacement' => "{{ {$expression}.link }}",
+                        'reason' => 'Linkit prints a whole `<a>` tag here. Craft LinkData prints only the URL.',
+                        'snippet' => trim($contents[$lineNumber]),
+                    ];
                 }
             }
         }
@@ -837,7 +950,28 @@ class AuditService extends Component
         return array_values(array_unique($positions));
     }
 
-    private function sourceReferencesByLine(array $lines, array $sourceFieldHandles): array
+    // A field or a direct alias prints a whole anchor. A property of it (e.g. entry.cta.url) does not.
+    private function isLinkitObject(string $expression, array $handles, array $aliases): bool
+    {
+        if (!preg_match('/^\w+(?:\.\w+)*$/D', $expression)) {
+            return false;
+        }
+        $parts = explode('.', $expression);
+        $name = array_pop($parts);
+        foreach ($parts as $part) {
+            if (isset($aliases[$part]) || in_array($part, $handles, true)) {
+                return false;
+            }
+        }
+
+        if ($parts === [] && array_key_exists($name, $aliases)) {
+            return $aliases[$name];
+        }
+
+        return in_array($name, $handles, true);
+    }
+
+    private function sourceReferencesByLine(array $lines, array $sourceFieldHandles, array $linkitHandles): array
     {
         $contents = implode('', $lines);
         $assignments = [];
@@ -859,12 +993,22 @@ class AuditService extends Component
         usort($assignments, static fn(array $a, array $b): int => $a['endOffset'] <=> $b['endOffset']);
 
         $references = $sourceFieldHandles;
+        $linkitAliases = [];
         $referencesByLine = [];
         $assignmentIndex = 0;
         foreach (array_keys($lines) as $lineNumber) {
-            $lineState = ['initial' => $references, 'events' => []];
+            $lineState = ['initial' => $references, 'linkit' => $linkitAliases, 'events' => []];
             while (($assignment = $assignments[$assignmentIndex] ?? null) && $assignment['line'] === $lineNumber) {
                 $alias = $assignment['alias'];
+                if ($linkitHandles !== []) {
+                    $expression = rtrim(trim($assignment['expression']), "- \t\r\n");
+                    $direct = $this->isLinkitObject($expression, $linkitHandles, $linkitAliases);
+                    if ($direct || in_array($alias, $linkitHandles, true)) {
+                        $linkitAliases[$alias] = $direct;
+                    } else {
+                        unset($linkitAliases[$alias]);
+                    }
+                }
                 $sourceExpression = $this->lineContainsSourceReference($assignment['expression'], $references);
                 if (!in_array($alias, $sourceFieldHandles, true)) {
                     $references = array_values(array_diff($references, [$alias]));
@@ -876,6 +1020,7 @@ class AuditService extends Component
                 $lineState['events'][] = [
                     'offset' => $assignment['lineOffset'],
                     'references' => $references,
+                    'linkit' => $linkitAliases,
                 ];
                 $assignmentIndex++;
             }

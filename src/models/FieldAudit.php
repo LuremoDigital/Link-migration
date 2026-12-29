@@ -6,6 +6,9 @@ use yii\base\Model;
 
 class FieldAudit extends Model
 {
+    public const SOURCE_LABELS = ['hyper' => 'Hyper', 'typed-link' => 'Typed Link', 'linkit' => 'Linkit'];
+    public const PLUGIN_NAMES = ['hyper' => 'Hyper', 'typed-link' => 'Typed Link Field', 'linkit' => 'Linkit'];
+
     public int $fieldId;
     public string $uid;
     public string $handle;
