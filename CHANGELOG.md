@@ -15,6 +15,7 @@
 
 ### Fixed
 
+- The template scan now also finds `.newWindow` of Hyper links.
 - Hyper links whose custom fields are all empty no longer hold up their field. A switch that is off or a number `0` still counts as filled, because an editor can have chosen it.
 - Typed Link fields that allow all link types, the default of Typed Link Field, can now be migrated. Before, the audit refused them with “Typed Link enabled link types could not be determined”.
 - A Typed Link field that also allows a type without a native equivalent, such as `user` or `site`, is no longer refused as a whole. Like in a Hyper field, only an actual link of such a type holds up the field. A field that allows nothing else is still refused.

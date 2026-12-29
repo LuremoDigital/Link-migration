@@ -613,6 +613,15 @@ TWIG,
         ], $found);
     }
 
+    public function testMismatchScannerFindsTheNewWindowSettingOfHyper(): void
+    {
+        $matches = $this->withFiles([
+            'templates/hyper.twig' => '{% if entry.cta.newWindow %} target="_blank"{% endif %} {{ popup.newWindow }}',
+        ], static fn() => (new AuditService())->findMismatchReferences(['cta']));
+
+        self::assertSame(['.newWindow'], array_column($matches, 'pattern'));
+    }
+
     public function testMismatchScannerFindsWhereLinkitPrintsAWholeTag(): void
     {
         $matches = $this->withFiles([
@@ -621,12 +630,12 @@ TWIG,
 {%- set link = entry.cta -%}
 {{- link -}}
 {{ entry.hyper|raw }}
-{{ entry.cta.url }} {{ entry.ctaOther }} {{ entry.cta.link }} {{ link.link }} {{ entry.cta.cta }}
+{{ entry.cta.url }} {{ entry.ctaOther }} {{ entry.cta.link }} {{ link.link }} {{ entry.cta.link ?? '' }} {{ entry.cta.cta }}
 TWIG,
         ], static fn() => (new AuditService())->findMismatchReferences(['cta', 'hyper'], ['cta']));
 
         self::assertSame([1, 3], array_column($matches, 'line'));
-        self::assertSame(['{{ entry.cta.link }}', '{{ link.link }}'], array_column($matches, 'replacement'));
+        self::assertSame(["{{ entry.cta.link ?? '' }}", "{{ link.link ?? '' }}"], array_column($matches, 'replacement'));
     }
 
     public function testANativeFieldWithTheOldHandleIsNotASourceField(): void

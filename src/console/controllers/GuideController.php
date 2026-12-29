@@ -33,6 +33,8 @@ class GuideController extends Controller
     // What this run found for the prompt for a coding agent.
     private bool $hasManualWork = false;
     private bool $isBlockedByRevision = false;
+    /** @var int[] The elements with a problem that are an old revision, or are in one */
+    private array $revisionIds = [];
     private array $problems = [];
     private array $templateChanges = [];
     /** @var array<string, string[]> The field handles for each action that failed */
@@ -457,6 +459,7 @@ class GuideController extends Controller
             $this->failedFields,
             $this->reports,
             $this->isBlockedByRevision,
+            $this->revisionIds,
         );
         $this->line("\nA coding agent, such as Claude Code or Cursor, can do the manual work for you. Open it in your project and paste this:");
         $this->stdout("  Read {$this->relativePath($path)} and follow it.\n", Console::FG_CYAN);
@@ -588,9 +591,12 @@ class GuideController extends Controller
                 if ($element === null) {
                     continue;
                 }
-                $this->rootElement($element)->getIsRevision()
-                    ? $revisions[] = $this->describe($element)
-                    : $current[] = $this->describe($element);
+                if ($this->rootElement($element)->getIsRevision()) {
+                    $revisions[] = $this->describe($element);
+                    $this->revisionIds[] = (int)$item['elementId'];
+                } else {
+                    $current[] = $this->describe($element);
+                }
             }
 
             // The places that can be edited come first.

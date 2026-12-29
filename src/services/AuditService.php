@@ -34,6 +34,12 @@ class AuditService extends Component
             'sourceScoped' => true,
         ],
         [
+            'pattern' => '.newWindow',
+            'replacement' => '.target, which is `_blank` or empty',
+            'reason' => 'Craft LinkData has no `newWindow`.',
+            'sourceScoped' => true,
+        ],
+        [
             'pattern' => 'linkValue',
             'replacement' => 'value or url',
             'reason' => 'Hyper `linkValue` maps to `value` for the raw stored value or `url` for rendered href output.',
@@ -870,7 +876,7 @@ class AuditService extends Component
                         'file' => $fileInfo->getPathname(),
                         'line' => $lineNumber + 1,
                         'pattern' => $output[0],
-                        'replacement' => "{{ {$output[1]}.link }}",
+                        'replacement' => "{{ {$output[1]}.link ?? '' }}",
                         'reason' => 'Linkit prints a whole `<a>` tag here. Craft LinkData prints only the URL.',
                         'snippet' => trim($contents[$lineNumber]),
                     ];

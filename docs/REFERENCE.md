@@ -188,6 +188,7 @@ An empty native link is `null`, while Hyper returns an object. Use `{% if entry.
 | --- | --- |
 | `.text`, `.linkText`, `getText()` | `.label`. A link without a text of its own then shows the title or address of its target. |
 | `.linkValue` | `.value` for the stored value, `.url` for the address |
+| `.newWindow` | `.target`, which is `_blank` or empty |
 | `getLink()` with arguments | `.link`, or your own `<a>` tag if you pass a text or attributes |
 | `getHtml()`, `getData()` | No equivalent. Write the HTML yourself. |
 | Hyper link classes, such as `verbb\hyper\links\Entry` | `.type`, which is `entry`, `asset`, `category`, `product`, `email`, `tel`, `sms` or `url` |
@@ -216,7 +217,7 @@ Only for Linkit:
 
 | Source link | Native link |
 | --- | --- |
-| `{{ entry.ctaLink }}`, `{{ entry.ctaLink\|raw }}` | `{{ entry.ctaLink.link }}`. Linkit prints a whole `<a>` tag, a native link only its URL. |
+| `{{ entry.ctaLink }}`, `{{ entry.ctaLink\|raw }}` | `{{ entry.ctaLink.link ?? '' }}`. Linkit prints a whole `<a>` tag, a native link only its URL. |
 | `.link(attributes)`, `getLink(attributes)` | `.link`, or your own `<a>` tag with the attributes |
 | `.customText` | `.label` |
 | `.label` | No equivalent. In Linkit this is the name of the link type, in a native link its text. The scan does not report it. |

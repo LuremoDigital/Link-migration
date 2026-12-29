@@ -20,6 +20,8 @@ class AgentPromptService extends Component
     private const ELEMENT_LIMIT = 10;
     private const DOCS = 'vendor/luremo/craft-link-migrator';
 
+    private const TEMPLATE_ADVICE = 'Do this as your last change: for a field that is not switched over yet, the changed lines can give an error until the switch-over. First look at what the pages show now, and keep that the same. To test a line before the switch-over, render it with the handle of the native field. An empty native link is `null`: where a link can be empty, put `{% if entry.myLink.url ?? null %}` around it. “Template changes” in the reference has all replacements. The scan can miss something, so also check the rest of the code that uses these fields. The person has to deploy the changed lines together with the switch-over, so mention them in your summary.';
+
     /** What to do about a link, by the warnings that ask for it. */
     private const LINK_TASKS = [
         [
@@ -30,7 +32,7 @@ class AgentPromptService extends Component
                 ContentMigrationService::SMS_WARNING,
             ],
             'Craft\'s Link field does not have this type of link',
-            'Replace the link with one of a supported type: URL, entry, asset, category, email or phone. Keep its text and other settings. If the source link has an address now (`getUrl()`), use a URL link with that address, so that the page stays the same. That works for most links to a site or a product variant. For an embed, first check what the templates do with it. A user has no address in Craft, so ask where such a link has to lead. SMS links can stay on Craft 5.7 or later, and product links on Commerce 5.1 or later. Ask before you update either of them.',
+            'Replace the link with one of a supported type: URL, entry, asset, category, email or phone. Keep its text and other settings. A user has no page in Craft, even if the source plugin makes up an address, so ask where such a link has to lead. If another link has an address now (`getUrl()`), use a URL link with that address, so that the page stays the same. That works for most links to a site or a product variant. For an embed, first check what the templates do with it. SMS links can stay on Craft 5.7 or later, and product links on Commerce 5.1 or later. Ask before you update either of them.',
         ],
         [
             [ContentMigrationService::CUSTOM_FIELDS_WARNING],
@@ -40,7 +42,7 @@ class AgentPromptService extends Component
         [
             [ContentMigrationService::ATTRIBUTES_WARNING],
             'The Hyper link has custom attributes, or classes, that a native link cannot hold',
-            'The report names them. If the site needs them, for example for tracking or styling, add them in the templates. Then remove them from the source link (`customAttributes` and `classes`). Ask first if you do not move them to a template.',
+            'The report names them. Check whether the pages have them now: `getLink()` prints them, but a template that only uses `.url` and `.linkText` does not. If the site needs them, for example for tracking or styling, add them in the templates. Then remove them from the source link (`customAttributes` and `classes`). Ask first if you do not move them to a template.',
         ],
         [
             [ContentMigrationService::NO_DESTINATION_WARNING],
@@ -50,7 +52,7 @@ class AgentPromptService extends Component
         [
             [ContentMigrationService::ALIAS_WARNING],
             'The address starts with an alias, such as `@web`',
-            'Replace the alias with a path, such as `/about`, or with a full address. `Craft::getAlias()` shows what it stands for. That can differ per environment, so use a path if the native field accepts one.',
+            'Replace the alias with a path, such as `/about`, or with a full address. Look up what it stands for in the aliases of the project and the base URL of the site: on the command line, `@web` can be empty. It can differ per environment, so use a path if the native field accepts one.',
         ],
         [
             [ContentMigrationService::CLEARED_WARNING],
@@ -66,7 +68,7 @@ class AgentPromptService extends Component
 
     /** What to do about a field that cannot be migrated, by the reason for it. */
     private const FIELD_TASKS = [
-        MappingStrategyService::MULTIPLE_REASON => 'It allows multiple links, and Craft\'s Link field holds one. Look at the templates and the content first. If no entry has more than one link, ask whether one is enough, and then turn off multiple links in the source field. Otherwise, propose a replacement, such as a Matrix field with an entry type that has one Link field, and ask. Copy each link to the replacement, in the same order, and change the loops in the templates. Leave the source field in the entry form until the person has checked the result.',
+        MappingStrategyService::MULTIPLE_REASON => 'It allows multiple links, and Craft\'s Link field holds one. Look at the templates and the content first. If no entry has more than one link, ask whether one is enough, and then turn off multiple links in the source field. Otherwise, propose a replacement, such as a Matrix field with an entry type that has one Link field, and ask. Allow the link types that the source field has turned on, and mention the ones that Craft does not have. Copy each link to the replacement, in the same order, and change the loops in the templates. That works right away, so it does not have to wait for a switch-over. Leave the source field in the entry form until the person has checked the result, and tell them that editors have to use the new field from now on.',
         AuditService::REPEATED_REASON => 'The same layout has it more than once. Give every place but the first a source field of its own, with the same settings. Give the new field to the existing element in the field layout (`setField()` on the `CustomField` with the handle of that place), instead of adding a new element. Hyper and Linkit links are stored by the UID of that element, so they stay in place in every environment, and the templates can stay as they are. Typed Link stores one link per field, so there you have to copy the link to the new field. After that, all of these fields can be migrated.',
         AuditService::NESTED_REASON => 'It is also used inside Hyper links or Vizy blocks, and links stored there cannot be copied. Make a second source field with the same settings for that place, and move those links to it. That place keeps the source plugin. The first field can then be migrated.',
         MappingStrategyService::SOURCES_REASON => 'Its settings only allow sections, volumes, groups or product types that do not exist anymore. Look at which elements its links point to, and choose the matching sources in the settings of the source field.',
@@ -81,6 +83,7 @@ class AgentPromptService extends Component
      * @param array<string, string[]> $templateChanges The changes for each `file:line`, without the line itself
      * @param array<string, string[]> $failedFields The field handles for each action that failed
      * @param array<string, string> $reports The path of the JSON report of each action
+     * @param int[] $revisionIds The elements in the problems that are an old revision, or are in one
      * @return string The path of the prompt
      */
     public function write(
@@ -90,9 +93,10 @@ class AgentPromptService extends Component
         array $failedFields = [],
         array $reports = [],
         bool $isBlockedByRevision = false,
+        array $revisionIds = [],
     ): string {
         $path = LinkMigrator::$plugin->getReport()->directory() . DIRECTORY_SEPARATOR . self::FILE_NAME;
-        $prompt = $this->render($plans, $problems, $templateChanges, $failedFields, $reports, $isBlockedByRevision);
+        $prompt = $this->render($plans, $problems, $templateChanges, $failedFields, $reports, $isBlockedByRevision, $revisionIds);
         if (file_put_contents($path, $prompt) === false) {
             throw new \RuntimeException(sprintf('Could not write the prompt for a coding agent: %s', $path));
         }
@@ -110,6 +114,7 @@ class AgentPromptService extends Component
         array $failedFields = [],
         array $reports = [],
         bool $isBlockedByRevision = false,
+        array $revisionIds = [],
     ): string {
         $canChangeFields = LinkMigrator::$plugin->getPlan()->canChangeFields();
         $plans = array_filter($plans, static fn(FieldPlan $plan) => $plan->step !== FieldPlan::STEP_UNUSED);
@@ -117,7 +122,7 @@ class AgentPromptService extends Component
 
         $tasks = array_filter([
             'Solve the errors' => $this->errorLines($failedFields, $reports, $canChangeFields),
-            'Fix the links that cannot be copied' => $this->linkLines($problems, $reports, $isBlockedByRevision, $canChangeFields),
+            'Fix the links that cannot be copied' => $this->linkLines($problems, $reports, $isBlockedByRevision, $revisionIds, $canChangeFields),
             'Change the templates' => $this->templateLines($templateChanges),
             'Rebuild the fields that cannot be migrated' => $this->fieldLines($skipped, $canChangeFields),
         ]);
@@ -189,7 +194,7 @@ class AgentPromptService extends Component
             '',
             'Give the person a short summary: what you changed, what is left and why, and which files to commit. '
                 . ($canChangeFields
-                    ? 'Tell them to check the result and to run `php craft link-migrator` to switch over. If the site has other environments, the links there have to be fixed and copied before the switch is deployed. List changed templates apart from the rest: they must not be deployed before the switch-over.'
+                    ? 'Tell them to check the result and to run `php craft link-migrator` to switch over. If the site has other environments, the links there have to be fixed and copied before the switch is deployed. List the changed templates of fields that are not switched over yet apart from the rest: they must not be deployed before the switch-over.'
                     : 'Tell them to deploy your changes, and then to run `php craft project-config/apply`, `php craft migrate/up` and `php craft link-migrator` in the environment that this file comes from.'),
             '',
         );
@@ -220,7 +225,7 @@ class AgentPromptService extends Component
         return $lines;
     }
 
-    private function linkLines(array $problems, array $reports, bool $isBlockedByRevision, bool $canChangeFields): array
+    private function linkLines(array $problems, array $reports, bool $isBlockedByRevision, array $revisionIds, bool $canChangeFields): array
     {
         if ($problems === []) {
             return [];
@@ -245,9 +250,9 @@ class AgentPromptService extends Component
             array_push($lines, '', "### $title", '');
             foreach ($task['fields'] as $handle => $ids) {
                 $ids = array_filter($ids);
-                sort($ids);
-                $lines[] = "- `$handle`" . ($ids === [] ? '' : ', elements ' . implode(', ', array_slice($ids, 0, self::ELEMENT_LIMIT))
-                    . (count($ids) > self::ELEMENT_LIMIT ? sprintf(' and %d more', count($ids) - self::ELEMENT_LIMIT) : ''));
+                $lines[] = "- `$handle`"
+                    . $this->elements(', elements ', array_diff($ids, $revisionIds))
+                    . $this->elements(', in old revisions ', array_intersect($ids, $revisionIds));
             }
             array_push($lines, '', $task['advice']);
         }
@@ -258,7 +263,7 @@ class AgentPromptService extends Component
                 '',
                 '### Old revisions',
                 '',
-                'Some of these elements are old revisions, or are in one. Do not edit those. The only way to solve them is to delete all old revisions of the site with `php craft utils/prune-revisions --max-revisions=0`. That loses data, so ask first. It is needed in each environment where old revisions hold up a field.',
+                'Do not edit old revisions. The only way to solve them is to delete all old revisions of the site, not only these, with `php craft utils/prune-revisions --max-revisions=0`. That loses data, so ask first; with `--dry-run=1` the command only shows what it would delete. Do it last, after a new database backup, because saving an entry makes a new revision. It is needed in each environment where old revisions hold up a field.',
             );
         }
 
@@ -267,10 +272,10 @@ class AgentPromptService extends Component
             '',
             '### How to do it',
             '',
-            '1. Look at the elements in the report. An element can be a nested entry, a draft, disabled, in the trash, or in another site. Use `->status(null)->drafts(null)->provisionalDrafts(null)->trashed(null)->site(\'*\')` to find it, and `getIsRevision()` on the element or its owner to recognize a revision.',
+            '1. Look at the elements in the report. An element can be a nested entry, a draft, disabled, in the trash, or in another site. Use `->status(null)->drafts(null)->provisionalDrafts(null)->revisions(null)->trashed(null)->site(\'*\')` to find it, and `getIsRevision()` on the element or its owner to recognize a revision.',
             '2. Change the source field, not the native field, unless the text above says so. The next copy replaces what you change in the native field.',
-            '3. Write the fix as a Craft content migration: `php craft migrate/create <name> --interactive=0` makes a file in `migrations`, and `php craft migrate/up --interactive=0` runs it. Other environments have the same kind of links in their own content, and get the fix that way. Do not use element IDs in it, because they differ per environment. Find elements by UID, or by section, slug and site. Better still, change every link that has the same cause. The migration must do nothing where there is nothing to fix.',
-            '4. Save with `Craft::$app->getElements()->saveElement()`, and check what it returns. To see how the source plugin stores a link, look at `$element->getSerializedFieldValues([\'<handle>\'])`, for example with `php craft exec "<PHP code>"`. `setFieldValue()` takes the same format. Keep everything of the link that you do not have to change.',
+            '3. Write the fix as a Craft content migration: `php craft migrate/create <name> --interactive=0` makes a file in `migrations`, and `php craft migrate/up --interactive=0` runs it. Other environments have the same kind of links in their own content, and get the fix that way. Do not use element IDs in it, because they differ per environment. Find elements by UID, or by section, slug and site. Better still, change every link that has the same cause. The migration must do nothing where there is nothing to fix. It has to run in each environment before the switch-over: after that, the source field is no longer there to find.',
+            '4. Save with `Craft::$app->getElements()->saveElement()`, and check what it returns. To see how the source plugin stores a link, look at `$element->getSerializedFieldValues([\'<handle>\'])`, for example with `php craft exec "<PHP code>"`. End that code with `return 1;`, or it dumps the value of the last statement. `setFieldValue()` takes the same format. Keep everything of the link that you do not have to change.',
             '5. Check, and then copy again:',
             '',
             '   ```bash',
@@ -283,13 +288,27 @@ class AgentPromptService extends Component
             $lines,
             '   ```',
             '',
-            '   Each run prints the path of its report; the `.json` file next to it has the same content. The command fails as long as a link holds up the field. Repeat these steps until it reports 0 warnings and 0 errors.',
+            '   Each run prints the path of its report; the `.json` file next to it has the same content. The command fails as long as a link holds up the field. Repeat these steps until it reports 0 warnings and 0 errors, or until all that is left waits for an answer of the person.',
         );
         if ($canChangeFields) {
-            $lines[] = '6. Run `php craft link-migrator/migrate/mismatches --field=<handle>` for each of these fields. It lists the lines of code that use something a native link does not have. Change those too, for the moment of the switch-over. The pages with these lines only work after it, so mention them in your summary.';
+            $lines[] = '6. When no link holds up a field anymore, run `php craft link-migrator/migrate/mismatches`. It lists the lines of code that use something a native link does not have, also for the fields above that are ready to switch over. It fails as long as it finds any. ' . self::TEMPLATE_ADVICE;
         }
 
         return $lines;
+    }
+
+    /**
+     * @param int[] $ids
+     */
+    private function elements(string $label, array $ids): string
+    {
+        if ($ids === []) {
+            return '';
+        }
+        sort($ids);
+
+        return $label . implode(', ', array_slice($ids, 0, self::ELEMENT_LIMIT))
+            . (count($ids) > self::ELEMENT_LIMIT ? sprintf(' and %d more', count($ids) - self::ELEMENT_LIMIT) : '');
     }
 
     /**
@@ -334,9 +353,9 @@ class AgentPromptService extends Component
         array_push(
             $lines,
             '',
-            'Keep the output of the page the same. An empty native link is `null`: where a link can be empty, put `{% if entry.myLink.url ?? null %}` around it. “Template changes” in the reference has all replacements.',
+            self::TEMPLATE_ADVICE,
             '',
-            'For a field that is not switched over yet, the changed pages only work after the switch-over. The person has to deploy both together, so mention this in your summary. Do not change the lines back to make the pages work now. Afterwards, `php craft link-migrator/migrate/mismatches` must not list these lines anymore. It does not check lines where only the handle changes.',
+            'Afterwards, `php craft link-migrator/migrate/mismatches` must not list these lines anymore. It does not check lines where only the handle changes.',
         );
 
         return $lines;
@@ -364,7 +383,7 @@ class AgentPromptService extends Component
         array_push(
             $lines,
             '',
-            $this->fieldAdvice($canChangeFields) . ' Copy or move links with a Craft content migration (`php craft migrate/create <name> --interactive=0`), because every environment has its own content. Find elements in it by UID, or by section, slug and site, never by ID. Do not remove links from the source field, except where they move to another source field.',
+            $this->fieldAdvice($canChangeFields) . ' Copy or move links with a Craft content migration (`php craft migrate/create <name> --interactive=0`), because every environment has its own content. Find elements in it by UID, or by section, slug and site, never by ID. A native link takes a value such as `[\'type\' => \'url\', \'value\' => \'https://example.com\', \'label\' => \'Text\', \'target\' => \'_blank\']`. Do not remove links from the source field, except where they move to another source field.',
             '',
             'When a field can be migrated, `php craft link-migrator --interactive=0` says that it needs a native field. '
                 . ($canChangeFields
