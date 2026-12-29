@@ -1113,10 +1113,9 @@ class ContentMigrationService extends Component
         $warnings = [];
         $isDead = false;
 
-        $type = $this->normalizeType(
-            $this->readHyperProperty($value, ['type', 'linkType', 'handle'])
-            ?? $this->resolveHyperTypeHandle($this->readHyperProperty($value, ['linkTypeHandle']), $linkTypes)
-        );
+        $type = $this->readHyperProperty($value, ['type', 'linkType', 'handle'])
+            ?? $this->resolveHyperTypeHandle($this->readHyperProperty($value, ['linkTypeHandle']), $linkTypes);
+        $type = MappingStrategyService::hyperType((string)$type);
         $text = $this->readHyperProperty($value, ['text', 'label', 'linkText']);
         $target = $this->readHyperProperty($value, ['target', 'newWindow']);
         $urlSuffix = $this->readHyperProperty($value, ['urlSuffix']);
