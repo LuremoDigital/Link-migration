@@ -79,6 +79,23 @@ final class AgentPromptServiceTest extends TestCase
         self::assertStringNotContainsString('migrate/mismatches`', $prompt);
     }
 
+    public function testDoesNotAdviseToPruneRevisionsInTheTrash(): void
+    {
+        $prompt = $this->render(
+            [$this->plan('cta', FieldPlan::STEP_CONTENT)],
+            problems: ['cta: ' . ContentMigrationService::ALIAS_WARNING => ['8:1' => ['elementId' => 8]]],
+            reports: ['content' => 'storage/report.json'],
+            revisionIds: [8],
+            isBlockedByTrashedRevision: true,
+        );
+
+        self::assertStringContainsString('### Old revisions of something in the trash', $prompt);
+        self::assertStringContainsString('cannot be undone', $prompt);
+        self::assertStringContainsString('Never delete or restore only a nested entry', $prompt);
+        self::assertStringContainsString('a fresh database backup', $prompt);
+        self::assertStringNotContainsString('prune-revisions', $prompt);
+    }
+
     public function testChecksOnlyFieldsInThisMigration(): void
     {
         $prompt = $this->render(
