@@ -1130,7 +1130,7 @@ class ContentMigrationService extends Component
         $linkedSiteId = $this->readHyperProperty($value, ['linkSiteId', 'siteId']) ?? $elementSiteId;
         $element = $this->readElement($value) ?? $this->resolveLinkedElement($type, $linkValue, $linkedSiteId);
 
-        if ($customFields) {
+        if ($this->hasFilledValue($customFields)) {
             $warnings[] = 'Custom Hyper link fields were preserved in backup only.';
         }
 
@@ -1222,6 +1222,24 @@ class ContentMigrationService extends Component
             'isDead' => $isDead,
             'backup' => $backup,
         ];
+    }
+
+    /**
+     * Whether a custom field value holds anything. `false` and `0` count, because an editor can have chosen them.
+     */
+    private function hasFilledValue(mixed $value): bool
+    {
+        if (is_array($value)) {
+            foreach ($value as $item) {
+                if ($this->hasFilledValue($item)) {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        return $value !== null && $value !== '';
     }
 
     /**

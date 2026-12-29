@@ -141,6 +141,10 @@ If the native field cannot store the text or another setting of a link, for exam
 
 Other attributes, and values that Craft would change, such as the class `md:flex`, are not copied. The rest of the link is. The report names the attributes, and they hold up `finalize` until you remove them from the Hyper link. In old revisions they do not hold it up: the report lists them under `revisionLosses`.
 
+### Hyper custom fields
+
+Custom fields of a Hyper link have no place in a native link. If at least one of them has a value, the link is copied with a warning, which holds up the field. A switch that is off or a number `0` counts as a value, because an editor can have chosen it. Empty custom fields give no warning.
+
 ### Links that need a closer look
 
 - **Deleted elements:** the link is copied with its text and has no URL, just like the source link. The report counts these under `deadLinks`. `.label` still returns the text, so check `.url` before you show the link.

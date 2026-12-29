@@ -1220,6 +1220,23 @@ final class ContentMigrationServiceTest extends TestCase
         self::assertTrue($method->invoke(new ContentMigrationService(), $empty));
     }
 
+    public function testOnlyFilledCustomFieldsOfAHyperLinkHoldUpItsField(): void
+    {
+        $warnings = static fn(mixed $fields): array => (new \ReflectionMethod(ContentMigrationService::class, 'convertHyperValue'))
+            ->invoke(new ContentMigrationService(), ['type' => 'url', 'linkValue' => 'https://example.test', 'fields' => $fields], 1)['warnings'];
+
+        foreach ([null, '', [], ['a' => null, 'b' => ''], ['a' => [], 'b' => ['c' => ['', null, []]]]] as $empty) {
+            self::assertSame([], $warnings($empty), json_encode($empty));
+        }
+        foreach ([false, 0, '0', ' ', 'text', 0.0, new \stdClass(), [7], ['c' => ['', '0']], ['c' => [['d' => false]]]] as $filled) {
+            self::assertSame(
+                ['Custom Hyper link fields were preserved in backup only.'],
+                $warnings(['a' => '', 'b' => $filled]),
+                json_encode($filled),
+            );
+        }
+    }
+
     private function convertHyperLink(array $value, Link $targetField): array
     {
         $service = new ContentMigrationService();

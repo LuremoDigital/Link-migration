@@ -46,7 +46,7 @@ These cases need your attention first:
 
 - Fields that allow multiple links are skipped, because Craft's Link field holds one link.
 - Links to users, sites or product variants, and embeds, do not move. SMS links need Craft 5.7 or later, and product links need Commerce 5.1 or later.
-- Hyper links with custom fields, or with attributes such as `data-track`, need a change before their field can be switched over.
+- Hyper links with something in their custom fields, or with attributes such as `data-track`, need a change before their field can be switched over.
 
 The scan of your templates cannot find everything. Test your pages and GraphQL queries as well.
 
