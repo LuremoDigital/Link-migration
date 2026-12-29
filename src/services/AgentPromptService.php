@@ -275,7 +275,7 @@ class AgentPromptService extends Component
                 '',
                 '### Old revisions',
                 '',
-                'Fix errors and retry first. If an alias or custom field still blocks an old revision, explain the remaining problem to the person. As a last resort, `php craft utils/prune-revisions --max-revisions=0` deletes ALL old revisions across the site. That loses data, so ask first. Preview with `--dry-run=1`. Only proceed at the end with explicit approval and a fresh database backup.',
+                'Fix errors and retry first. If a link in an old revision still blocks migration, explain the remaining problem to the person. As a last resort, `php craft utils/prune-revisions --max-revisions=0` deletes ALL old revisions across the site. That loses data, so ask first. Preview with `--dry-run=1`. Only proceed at the end with explicit approval and a fresh database backup.',
             );
         }
 
@@ -429,7 +429,7 @@ class AgentPromptService extends Component
     /**
      * Whether a message was made from a template with `%s` in it.
      */
-    private function isMessage(string $message, string $template): bool
+    public static function isMessage(string $message, string $template): bool
     {
         return preg_match('/^' . str_replace('%s', '.*', preg_quote($template, '/')) . '$/s', $message) === 1;
     }
