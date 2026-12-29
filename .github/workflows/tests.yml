@@ -16,7 +16,7 @@ jobs:
 
     env:
       # Composer refuses versions with known security issues, such as Craft 5.5.
-      COMPOSER_NO_SECURITY_BLOCKING: 1
+      COMPOSER_NO_SECURITY_BLOCKING: ${{ matrix.craft == '5.5.*' && '1' || '0' }}
 
     steps:
       - uses: actions/checkout@v4

@@ -128,8 +128,8 @@ class AgentPromptService extends Component
         $tasks = array_filter([
             'Solve the errors' => $this->errorLines($failedFields, $reports, $canChangeFields),
             'Fix the links that cannot be copied' => $this->linkLines($problems, $reports, $isBlockedByRevision, $revisionIds, $canChangeFields),
-            'Change the templates' => $this->templateLines($templateChanges),
             'Rebuild the fields that cannot be migrated' => $this->fieldLines($skipped, $canChangeFields),
+            'Check the templates' => $this->templateLines($templateChanges, $plans, $canChangeFields && $problems !== []),
         ]);
 
         $lines = [
@@ -275,7 +275,7 @@ class AgentPromptService extends Component
                 '',
                 '### Old revisions',
                 '',
-                'Do not edit old revisions. The only way to solve them is to delete all old revisions of the site, not only these, with `php craft utils/prune-revisions --max-revisions=0`. That loses data, so ask first; with `--dry-run=1` the command only shows what it would delete. Do it last, after a new database backup, because saving an entry makes a new revision. It is needed in each environment where old revisions hold up a field.',
+                'Fix errors and retry first. If an alias or custom field still blocks an old revision, explain the remaining problem to the person. As a last resort, `php craft utils/prune-revisions --max-revisions=0` deletes ALL old revisions across the site. That loses data, so ask first. Preview with `--dry-run=1`. Only proceed at the end with explicit approval and a fresh database backup.',
             );
         }
 
@@ -285,7 +285,7 @@ class AgentPromptService extends Component
             '### How to do it',
             '',
             '1. Look at the elements in the report. An element can be a nested entry, a draft, disabled, in the trash, or in another site. Use `->status(null)->drafts(null)->provisionalDrafts(null)->revisions(null)->trashed(null)->site(\'*\')` to find it, and `getIsRevision()` on the element or its owner to recognize a revision.',
-            '2. Change the source field, not the native field, unless the text above says so. The next copy replaces what you change in the native field.',
+            '2. Never edit old revisions. For save or database errors, fix the cause and retry the copy. Change the source field unless the text above says otherwise. The next copy replaces what you change in the native field.',
             '3. Write the fix as a Craft content migration: `php craft migrate/create <name> --interactive=0` makes a file in `migrations`, and `php craft migrate/up --interactive=0` runs it. Other environments have the same kind of links in their own content, and get the fix that way. Do not use element IDs in it, because they differ per environment. Find elements by UID, or by section, slug and site. Better still, change every link that has the same cause. The migration must do nothing where there is nothing to fix. It has to run in each environment before the switch-over: after that, the source field is no longer there to find.',
             '4. Save with `Craft::$app->getElements()->saveElement()`, and check what it returns. To see how the source plugin stores a link, look at `$element->getSerializedFieldValues([\'<handle>\'])`, for example with `php craft exec "<PHP code>"`. End that code with `return 1;`, or it dumps the value of the last statement. `setFieldValue()` takes the same format. Keep everything of the link that you do not have to change.',
             '5. Check, and then copy again:',
@@ -302,9 +302,6 @@ class AgentPromptService extends Component
             '',
             '   Each run prints the path of its report; the `.json` file next to it has the same content. The command fails as long as a link holds up the field. Repeat these steps until it reports 0 warnings and 0 errors, or until all that is left waits for an answer of the person.',
         );
-        if ($canChangeFields) {
-            $lines[] = '6. When no link holds up a field anymore, run `php craft link-migrator/migrate/mismatches`. It lists the lines of code that use something a native link does not have, also for the fields above that are ready to switch over. It fails as long as it finds any. ' . self::TEMPLATE_ADVICE;
-        }
 
         return $lines;
     }
@@ -349,25 +346,27 @@ class AgentPromptService extends Component
         ];
     }
 
-    private function templateLines(array $templateChanges): array
+    private function templateLines(array $templateChanges, array $plans, bool $checkAfterCopy): array
     {
-        if ($templateChanges === []) {
+        if ($templateChanges === [] && !$checkAfterCopy) {
             return [];
         }
 
-        $lines = [
-            'These lines use something that a native link does not have. The scan can be wrong, so look at each line first. Skip a line that is not about one of the fields above.',
-            '',
-        ];
+        $lines = ['Only change templates for the fields listed below once their content is verified. Leave fields staying on their source plugin alone. Check each match before editing.', ''];
+        foreach ($plans as $plan) {
+            if (in_array($plan->step, [FieldPlan::STEP_CONTENT, FieldPlan::STEP_FINALIZE], true)) {
+                $lines[] = "- `php craft link-migrator/migrate/mismatches --field={$plan->field->handle}`";
+            }
+        }
         foreach ($templateChanges as $place => $changes) {
-            $lines[] = "- {$this->codes([$place])}: " . $this->oneLine(implode('. ', $changes));
+            $lines[] = "- {$this->codes([$place])}: " . $this->oneLine(implode('. ', array_unique($changes)));
         }
         array_push(
             $lines,
             '',
             self::TEMPLATE_ADVICE,
             '',
-            'Afterwards, `php craft link-migrator/migrate/mismatches` must not list these lines anymore. It does not check lines where only the handle changes.',
+            'Repeat the listed checks after editing. Check handle changes and fields already switched over manually.',
         );
 
         return $lines;
@@ -383,11 +382,13 @@ class AgentPromptService extends Component
         }
 
         $lines = [
-            'These fields stay on their source plugin until they are rebuilt. They keep working, so this is only needed if the person wants to get rid of the plugin. Propose a plan for all of them, and ask before you start.',
+            'Propose a plan for these fields and ask before you start.',
             '',
         ];
         foreach ($plans as $plan) {
-            $lines[] = "- `{$plan->field->handle}`";
+            $lines[] = "- `{$plan->field->handle}`: " . ($plan->targetHandle !== null
+                ? 'Blocks deployment of the switch-over. Keep the source field in place until the guide verifies the copy in every environment.'
+                : 'Rebuilding is optional while the source plugin stays installed.');
             foreach ($plan->field->mapping->unsupportedReasons as $reason) {
                 $lines[] = '  - ' . $this->fieldTask($reason);
             }

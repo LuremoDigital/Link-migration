@@ -548,7 +548,7 @@ class AuditService extends Component
             foreach ((array)($settings['typeSettings'] ?? []) as $type => $typeSettings) {
                 // With all types on, Typed Link ignores the switch of each type, which is off by default.
                 if ($enableAll || (((array)$typeSettings)['enabled'] ?? false) === true) {
-                    $types[] = $this->normalizeHyperType((string)$type);
+                    $types[] = MappingStrategyService::hyperType((string)$type);
                 }
             }
 
@@ -567,13 +567,13 @@ class AuditService extends Component
 
         foreach ((array)$types as $key => $type) {
             if (is_string($type)) {
-                $handles[] = $this->normalizeHyperType($type);
+                $handles[] = MappingStrategyService::hyperType($type);
             } elseif (is_array($type) && isset($type['type'])) {
                 if (($type['enabled'] ?? true) === false) {
                     continue;
                 }
 
-                $handles[] = $this->normalizeHyperType((string)$type['type']);
+                $handles[] = MappingStrategyService::hyperType((string)$type['type']);
                 // Hyper has no SMS type of its own: it turns the SMS type of a Craft Link field into a URL type with this name.
                 if (end($handles) === 'url' && in_array('sms', array_map('strtolower', [(string)($type['handle'] ?? ''), (string)($type['label'] ?? '')]), true)) {
                     $handles[] = 'sms';
@@ -583,35 +583,18 @@ class AuditService extends Component
                     continue;
                 }
 
-                foreach (['handle', 'class'] as $typeKey) {
+                foreach (['class', 'handle'] as $typeKey) {
                     if (isset($type[$typeKey]) && is_string($type[$typeKey])) {
-                        $handles[] = $this->normalizeHyperType($type[$typeKey]);
+                        $handles[] = MappingStrategyService::hyperType($type[$typeKey]);
                         break;
                     }
                 }
             } elseif ($type !== false && is_string($key)) {
-                $handles[] = $this->normalizeHyperType($key);
+                $handles[] = MappingStrategyService::hyperType($key);
             }
         }
 
         return array_values(array_unique(array_filter($handles)));
-    }
-
-    private function normalizeHyperType(string $type): string
-    {
-        $type = strtolower($type);
-        $type = preg_replace('/^.*\\\\/', '', $type);
-
-        return match ($type) {
-            'asset' => 'asset',
-            'category' => 'category',
-            'email' => 'email',
-            'entry' => 'entry',
-            'phone' => 'phone',
-            'tel' => 'tel',
-            'url' => 'url',
-            default => $type,
-        };
     }
 
     private function decodeSettings(mixed $settings): array
@@ -843,8 +826,7 @@ class AuditService extends Component
                 $contents,
                 strtolower($fileInfo->getExtension()) === 'php',
             );
-            $sourceReferences = $this->sourceReferencesByLine($scanContents, $sourceFieldHandles);
-            $linkitReferences = $this->sourceReferencesByLine($scanContents, $linkitHandles);
+            $sourceReferences = $this->sourceReferencesByLine($scanContents, $sourceFieldHandles, $linkitHandles);
 
             foreach ($scanContents as $lineNumber => $line) {
                 foreach (self::MISMATCH_PATTERNS as $mismatch) {
@@ -868,16 +850,22 @@ class AuditService extends Component
                 if ($linkitHandles === []) {
                     continue;
                 }
-                $quote = static fn(array $names) => implode('|', array_map(static fn(string $name) => preg_quote($name, '/'), $names));
-                $names = $quote($linkitReferences[$lineNumber]['initial']);
-                // Such as `{{ entry.ctaLink|raw }}`, or a variable that holds the link. Not `{{ entry.ctaLink.link }}`.
-                $link = "(?:(?!(?:$names)\\.)\\w+\\.)*(?:{$quote($linkitHandles)})|(?:$names)";
-                if (preg_match("/\\{\\{-?\\s*($link)\\s*(?:\\|\\s*raw\\s*)?-?\\}\\}/", $line, $output) === 1) {
+                preg_match_all('/\{\{-?\s*([\w.]+)\s*(?:\|\s*raw\s*)?-?\}\}/', $line, $outputs, PREG_SET_ORDER | PREG_OFFSET_CAPTURE);
+                $state = $sourceReferences[$lineNumber];
+                $aliases = $state['linkit'];
+                $event = 0;
+                foreach ($outputs as [[$output, $offset], [$expression]]) {
+                    while (isset($state['events'][$event]) && $state['events'][$event]['offset'] <= $offset) {
+                        $aliases = $state['events'][$event++]['linkit'];
+                    }
+                    if (!$this->isLinkitObject($expression, $linkitHandles, $aliases)) {
+                        continue;
+                    }
                     $matches[] = [
                         'file' => $fileInfo->getPathname(),
                         'line' => $lineNumber + 1,
-                        'pattern' => $output[0],
-                        'replacement' => "{{ {$output[1]}.link ?? '' }}",
+                        'pattern' => $output,
+                        'replacement' => "{{ {$expression}.link ?? '' }}",
                         'reason' => 'Linkit prints a whole `<a>` tag here. Craft LinkData prints only the URL.',
                         'snippet' => trim($contents[$lineNumber]),
                     ];
@@ -970,7 +958,28 @@ class AuditService extends Component
         return array_values(array_unique($positions));
     }
 
-    private function sourceReferencesByLine(array $lines, array $sourceFieldHandles): array
+    // A field or a direct alias prints a whole anchor. A property of it (e.g. entry.cta.url) does not.
+    private function isLinkitObject(string $expression, array $handles, array $aliases): bool
+    {
+        if (!preg_match('/^\w+(?:\.\w+)*$/D', $expression)) {
+            return false;
+        }
+        $parts = explode('.', $expression);
+        $name = array_pop($parts);
+        foreach ($parts as $part) {
+            if (isset($aliases[$part]) || in_array($part, $handles, true)) {
+                return false;
+            }
+        }
+
+        if ($parts === [] && array_key_exists($name, $aliases)) {
+            return $aliases[$name];
+        }
+
+        return in_array($name, $handles, true);
+    }
+
+    private function sourceReferencesByLine(array $lines, array $sourceFieldHandles, array $linkitHandles): array
     {
         $contents = implode('', $lines);
         $assignments = [];
@@ -992,12 +1001,22 @@ class AuditService extends Component
         usort($assignments, static fn(array $a, array $b): int => $a['endOffset'] <=> $b['endOffset']);
 
         $references = $sourceFieldHandles;
+        $linkitAliases = [];
         $referencesByLine = [];
         $assignmentIndex = 0;
         foreach (array_keys($lines) as $lineNumber) {
-            $lineState = ['initial' => $references, 'events' => []];
+            $lineState = ['initial' => $references, 'linkit' => $linkitAliases, 'events' => []];
             while (($assignment = $assignments[$assignmentIndex] ?? null) && $assignment['line'] === $lineNumber) {
                 $alias = $assignment['alias'];
+                if ($linkitHandles !== []) {
+                    $expression = rtrim(trim($assignment['expression']), "- \t\r\n");
+                    $direct = $this->isLinkitObject($expression, $linkitHandles, $linkitAliases);
+                    if ($direct || in_array($alias, $linkitHandles, true)) {
+                        $linkitAliases[$alias] = $direct;
+                    } else {
+                        unset($linkitAliases[$alias]);
+                    }
+                }
                 $sourceExpression = $this->lineContainsSourceReference($assignment['expression'], $references);
                 if (!in_array($alias, $sourceFieldHandles, true)) {
                     $references = array_values(array_diff($references, [$alias]));
@@ -1009,6 +1028,7 @@ class AuditService extends Component
                 $lineState['events'][] = [
                     'offset' => $assignment['lineOffset'],
                     'references' => $references,
+                    'linkit' => $linkitAliases,
                 ];
                 $assignmentIndex++;
             }

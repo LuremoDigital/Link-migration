@@ -527,6 +527,15 @@ PHP,
         self::assertTrue($method->invoke(new AuditService(), [$entry, (object)['type' => 'verbb\\hyper\\base\\Link']]));
     }
 
+    public function testHyperProductTypeKeepsThirdPartyClassesDistinct(): void
+    {
+        $method = new \ReflectionMethod(AuditService::class, 'extractLinkTypes');
+        self::assertSame(['product', 'acme\\links\\Product'], $method->invoke(new AuditService(), ['linkTypes' => [
+            ['type' => 'verbb\\hyper\\links\\Product'],
+            ['type' => 'acme\\links\\Product'],
+        ]]));
+    }
+
     public function testRecognizesAHyperFieldWhileHyperIsDisabled(): void
     {
         $method = new \ReflectionMethod(AuditService::class, 'sourceKind');
@@ -636,6 +645,26 @@ TWIG,
 
         self::assertSame([1, 3], array_column($matches, 'line'));
         self::assertSame(["{{ entry.cta.link ?? '' }}", "{{ link.link ?? '' }}"], array_column($matches, 'replacement'));
+    }
+
+    public function testLinkitOutputTracksOnlyDirectAliasesInOrder(): void
+    {
+        $matches = $this->withFiles([
+            'templates/linkit.twig' => <<<'TWIG'
+{% set button = entry.cta %}{{ button }}{% set button = entry.cta.url %}{{ button }}
+{{ button }}
+{% set title = entry.cta.label %}
+{{ title }}
+{% set anchor = entry.cta.link %}
+{{ anchor }}
+{% set button = entry.cta %}{% set second = button %}{{ second|raw }} {{ entry.cta }}
+{% set second = page %}{{ second }}
+{% set cta = entry.cta.url %}{{ cta }} {{ entry.cta }}
+TWIG,
+        ], static fn() => (new AuditService())->findMismatchReferences(['cta'], ['cta']));
+
+        self::assertSame([1, 7, 7, 9], array_column($matches, 'line'));
+        self::assertSame(['{{ button }}', '{{ second|raw }}', '{{ entry.cta }}', '{{ entry.cta }}'], array_column($matches, 'pattern'));
     }
 
     public function testANativeFieldWithTheOldHandleIsNotASourceField(): void
