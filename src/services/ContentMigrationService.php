@@ -37,6 +37,7 @@ class ContentMigrationService extends Component
     private const CLEARED_WARNING = 'The source link was cleared after it was copied, but the native field still has it. Clear the native field too, or fill in the source link again. Then run the content migration again.';
 
     private const NATIVE_LINK_TYPES = ['asset', 'category', 'email', 'entry', 'phone', 'tel', 'url'];
+    private const ELEMENT_LINK_TYPES = ['asset', 'category', 'entry', 'product'];
     private const ADVANCED_FIELD_LABELS = [
         'urlSuffix' => 'URL Suffix',
         'target' => 'Target',
@@ -641,8 +642,8 @@ class ContentMigrationService extends Component
             $value = $value->id;
         }
 
-        if (in_array($type, ['asset', 'category', 'entry'], true)) {
-            if (is_string($value) && preg_match('/^\{(?:asset|category|entry):(\d+)@/', $value, $matches)) {
+        if (in_array($type, self::ELEMENT_LINK_TYPES, true)) {
+            if (is_string($value) && preg_match('/^\{(?:asset|category|entry|product):(\d+)@/', $value, $matches)) {
                 $value = $matches[1];
             }
             $value = is_numeric($value) ? (int)$value : $value;
@@ -1139,6 +1140,7 @@ class ContentMigrationService extends Component
             'email' => 'email',
             'entry' => 'entry',
             'phone' => 'tel',
+            'product' => MappingStrategyService::supportsLinkType('product') ? 'product' : null,
             'sms' => MappingStrategyService::supportsLinkType('sms') ? 'sms' : null,
             'url' => 'url',
             default => null,
@@ -1179,7 +1181,7 @@ class ContentMigrationService extends Component
             }
         }
 
-        if (in_array($type, ['entry', 'asset', 'category'], true)) {
+        if (in_array($nativeType, self::ELEMENT_LINK_TYPES, true)) {
             $isDead = !$element;
             $linkValue = $element
                 ? $this->elementReference($nativeType, (int)$element->getCanonicalId(), (int)$element->siteId)
@@ -1544,6 +1546,7 @@ class ContentMigrationService extends Component
             'category' => 'category',
             'email' => 'email',
             'entry' => 'entry',
+            'craftcommerce-product' => MappingStrategyService::supportsLinkType('product') ? 'product' : null,
             'tel', 'phone' => 'tel',
             'url', 'custom' => 'url',
             default => null,
@@ -1557,7 +1560,7 @@ class ContentMigrationService extends Component
             ];
         }
 
-        if (in_array($nativeType, ['asset', 'category', 'entry'], true)) {
+        if (in_array($nativeType, self::ELEMENT_LINK_TYPES, true)) {
             $isDead = !$element;
             $linkValue = $element
                 ? $this->elementReference($nativeType, (int)$element->getCanonicalId(), (int)$element->siteId)
@@ -1680,7 +1683,7 @@ class ContentMigrationService extends Component
             'asset' => Asset::class,
             'category' => Category::class,
             'entry' => Entry::class,
-            'product' => class_exists('craft\\commerce\\elements\\Product') ? 'craft\\commerce\\elements\\Product' : null,
+            'product', 'craftcommerce-product' => class_exists('craft\\commerce\\elements\\Product') ? 'craft\\commerce\\elements\\Product' : null,
             default => null,
         };
 

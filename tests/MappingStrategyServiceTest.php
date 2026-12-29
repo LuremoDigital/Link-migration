@@ -98,6 +98,62 @@ final class MappingStrategyServiceTest extends TestCase
         self::assertStringContainsString('"sms"', $decision->unsupportedReasons[0]);
     }
 
+    public function testMapsProductLinksWhenCommerceHasTheType(): void
+    {
+        foreach (['hyper' => 'product', 'typed-link' => 'craftcommerce-product'] as $sourceKind => $type) {
+            $decision = $this->service()->decide([], ['url', $type], false, [], $sourceKind, [], ['product' => true]);
+            self::assertSame(['url', 'product'], $decision->craftLinkTypes, $sourceKind);
+            self::assertSame(MappingDecision::STATUS_SUPPORTED, $decision->status, $sourceKind);
+
+            $decision = $this->service()->decide([], ['url', $type], false, [], $sourceKind, [], ['product' => false]);
+            self::assertSame(['url'], $decision->craftLinkTypes, $sourceKind);
+            self::assertSame(MappingDecision::STATUS_PARTIAL, $decision->status, $sourceKind);
+            self::assertStringContainsString("\"$type\"", implode([...$decision->warnings, ...$decision->unsupportedReasons]), $sourceKind);
+        }
+
+        $variant = $this->service()->decide([], ['variant'], false, [], capabilities: ['product' => true]);
+        self::assertSame(MappingDecision::STATUS_UNSUPPORTED, $variant->status);
+    }
+
+    public function testKeepsTypedLinkProductSourceRestrictions(): void
+    {
+        $decide = fn(mixed $sources): MappingDecision => $this->service()->decide(
+            ['typeSettings' => ['craftCommerce-product' => ['enabled' => true, 'sources' => $sources]]],
+            ['craftcommerce-product'],
+            false,
+            [],
+            'typed-link',
+            ['product' => ['*', 'productType:mugs', 'productType:shirts']],
+            ['product' => true],
+        );
+
+        self::assertSame(['sources' => ['productType:mugs']], $decide(['productType:mugs'])->typeSettings['product']);
+        self::assertSame(['sources' => '*'], $decide('*')->typeSettings['product']);
+
+        $narrowed = $decide(['productType:mugs', 'productType:removed']);
+        self::assertSame(['sources' => ['productType:mugs']], $narrowed->typeSettings['product']);
+        self::assertStringContainsString('narrowed', $narrowed->warnings[0]);
+
+        $stale = $decide(['productType:removed']);
+        self::assertSame(MappingDecision::STATUS_UNSUPPORTED, $stale->status);
+        self::assertStringContainsString('no longer exist', $stale->unsupportedReasons[0]);
+    }
+
+    public function testReportsHyperProductSourceRestrictions(): void
+    {
+        $decide = fn(array $linkType): MappingDecision => $this->service()->decide(
+            ['linkTypes' => [$linkType + ['type' => 'verbb\\hyper\\links\\Product']]],
+            ['product'],
+            false,
+            [],
+            capabilities: ['product' => true],
+        );
+
+        self::assertStringContainsString('limits which products', $decide(['sources' => ['productType:mugs']])->warnings[0]);
+        self::assertSame([], $decide(['sources' => '*'])->warnings);
+        self::assertSame([], $decide([])->warnings);
+    }
+
     public function testCustomFieldLayoutsRequireBackupAndPartialReview(): void
     {
         $decision = $this->service()->decide([], ['asset'], false, ['asset' => ['foo']]);

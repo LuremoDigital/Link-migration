@@ -40,12 +40,12 @@ There is no undo command after the switch. To go back, you restore your database
 
 ## What moves
 
-URL, entry, asset, category, email, phone and SMS links move with their text, new-tab setting, URL suffix, title, ARIA label, class, ID and `rel`, as far as your Craft version supports them.
+URL, entry, asset, category, Commerce product, email, phone and SMS links move with their text, new-tab setting, URL suffix, title, ARIA label, class, ID and `rel`, as far as your Craft version supports them.
 
 These cases need your attention first:
 
 - Fields that allow multiple links are skipped, because Craft's Link field holds one link.
-- Links to users, sites or products and embeds do not move. SMS links need Craft 5.7 or later.
+- Links to users, sites or product variants, and embeds, do not move. SMS links need Craft 5.7 or later, and product links need Commerce 5.1 or later.
 - Hyper links with custom fields, or with attributes such as `data-track`, need a change before their field can be switched over.
 
 The scan of your templates cannot find everything. Test your pages and GraphQL queries as well.

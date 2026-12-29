@@ -4,6 +4,7 @@
 
 ### Added
 
+- Links to Commerce products are now copied as product links, on Commerce 5.1 or later, for both Hyper and Typed Link. They keep the site they point to, and a link to a deleted product is copied like any other dead link. Before, they held up their field. Which product types can be chosen in a Typed Link field is kept. A Hyper field that limits this gives a warning, because the native field does not take it over. If the field was prepared by an earlier version, turn on **Product** in the settings of the native field and run `migrate/content` again.
 - SMS links in Hyper fields are now copied as SMS links, on Craft 5.7 or later. Before, they held up their field. Hyper keeps them in a URL type, as an address that starts with `sms:`. If that type is named “SMS”, the native field gets the SMS type too. Otherwise, or if the field was prepared by an earlier version, turn on **SMS** in the settings of the native field and run `migrate/content` again.
 
 ### Fixed

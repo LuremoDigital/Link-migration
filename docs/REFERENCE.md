@@ -124,11 +124,12 @@ Do not deploy the switch before the content is copied and checked everywhere. Ap
 | Source type | Native type | Notes |
 | --- | --- | --- |
 | URL, entry, asset, category, email | The same type | Links to elements keep the site they point to. |
+| Commerce product | Product | Needs Commerce 5.1 or later. With an older version, a Hyper link becomes a URL link with a warning, and a Typed Link is not copied. Both hold up the field. |
 | Phone | Phone (`tel`) | |
 | SMS: an `sms:` address in a Hyper URL link, or an SMS type of another plugin | SMS | Needs Craft 5.7 or later. The native field gets the SMS type if the Hyper type has the name or handle “SMS”. Otherwise you get a warning, until you turn on **SMS** in the native field. Craft writes `?body=` as `&body=`. |
 | Typed Link `custom` | URL | Only if the native field accepts the value. |
-| Hyper embed, product, custom or plugin type | URL, if it has one | Reported as a warning, which holds up the field. |
-| Anything else, such as user or site | None | Not copied. Reported as a warning, which holds up the field. |
+| Hyper embed, custom or plugin type | URL, if it has one | Reported as a warning, which holds up the field. |
+| Anything else, such as user, site or product variant | None | Not copied. Reported as a warning, which holds up the field. |
 
 The text, new-tab setting, URL suffix, title, ARIA label, class, ID and `rel` move along. The URL suffix, title, ARIA label, class, ID and `rel` need Craft 5.6 or later.
 
@@ -154,10 +155,10 @@ Other attributes, and values that Craft would change, such as the class `md:flex
 - The default text of the field becomes the label of links without a text of their own.
 - Custom query strings become the URL suffix, with a `?` in front if it was missing.
 - Automatic `noopener noreferrer` moves to `rel` for links that open in a new tab.
-- Limits on which sections, volumes or category groups can be chosen are kept. If none of the chosen ones exist anymore, the field is refused. Choose them again in the field settings first.
+- Limits on which sections, volumes, category groups or product types can be chosen are kept. If none of the chosen ones exist anymore, the field is refused. Choose them again in the field settings first.
 - `custom` links may use relative URLs, anchors and custom schemes only if the source field had validation turned off for that type and your Craft version has the setting.
 - The settings that make a custom text required or limit its length have no native equivalent. The audit reports them.
-- If a field also allows a type without a native equivalent, such as `site`, `user` or a Commerce type, the audit reports it and the native field does not get that type. Links of such a type hold up the field. A field that allows no other types is refused.
+- If a field also allows a type without a native equivalent, such as `site`, `user` or a type of another plugin, the audit reports it and the native field does not get that type. Links of such a type hold up the field. A field that allows no other types is refused.
 
 ## Template changes
 
@@ -171,7 +172,7 @@ An empty native link is `null`, while Hyper returns an object. Use `{% if entry.
 | `.linkValue` | `.value` for the stored value, `.url` for the address |
 | `getLink()` with arguments | `.link`, or your own `<a>` tag if you pass a text or attributes |
 | `getHtml()`, `getData()` | No equivalent. Write the HTML yourself. |
-| Hyper link classes, such as `verbb\hyper\links\Entry` | `.type`, which is `entry`, `asset`, `category`, `email`, `tel`, `sms` or `url` |
+| Hyper link classes, such as `verbb\hyper\links\Entry` | `.type`, which is `entry`, `asset`, `category`, `product`, `email`, `tel`, `sms` or `url` |
 | `hasElement()` | `.element` |
 | `isEmpty()` | `not link.url` |
 

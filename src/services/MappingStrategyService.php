@@ -21,12 +21,14 @@ class MappingStrategyService extends Component
 
     /** Native types that not every installation has, with the class that has to provide them. */
     private const OPTIONAL_TYPE_CLASSES = [
+        'product' => 'craft\\commerce\\linktypes\\Product',
         'sms' => Sms::class,
     ];
 
     /** The source types that need them. */
     private const OPTIONAL_TYPE_MAP = [
-        'hyper' => ['sms' => 'sms'],
+        'hyper' => ['product' => 'product', 'sms' => 'sms'],
+        'typed-link' => ['craftcommerce-product' => 'product'],
     ];
 
     public static function supportsLegacyTargetField(string $linkClass = Link::class): bool
@@ -127,6 +129,18 @@ class MappingStrategyService extends Component
         if ($sourceKind === 'typed-link') {
             $this->mapTypedLinkSettings($decision, $settings, $availableSources, $capabilities);
         } else {
+            foreach ((array)($settings['linkTypes'] ?? []) as $linkType) {
+                if (
+                    in_array('product', $decision->craftLinkTypes, true) &&
+                    is_array($linkType) &&
+                    ($linkType['type'] ?? null) === 'verbb\\hyper\\links\\Product' &&
+                    ($linkType['enabled'] ?? true) &&
+                    !in_array($linkType['sources'] ?? '*', ['*', ['*']], true)
+                ) {
+                    $decision->warnings[] = 'A Hyper product link type limits which products can be chosen. The native field does not take that over: set it again under Product Sources in its settings.';
+                    break;
+                }
+            }
             $decision->showLabelField = true;
             $decision->advancedFields = ['label', 'target', 'urlSuffix', 'title', 'class', 'id', 'rel', 'ariaLabel'];
             if (!($capabilities['advancedFields'] ?? true)) {
@@ -234,7 +248,7 @@ class MappingStrategyService extends Component
         }
 
         foreach ($decision->craftLinkTypes as $type) {
-            $typedType = $type === 'tel' ? 'tel' : $type;
+            $typedType = $type === 'product' ? 'craftCommerce-product' : $type;
             $typeSettings = (array)($allTypeSettings[$typedType] ?? []);
             if (!empty($typeSettings['allowCustomQuery'])) {
                 if ($advancedSupported) {
@@ -245,7 +259,7 @@ class MappingStrategyService extends Component
                 }
             }
 
-            if (!in_array($type, ['asset', 'category', 'entry'], true) || !array_key_exists('sources', $typeSettings)) {
+            if (!in_array($type, ['asset', 'category', 'entry', 'product'], true) || !array_key_exists('sources', $typeSettings)) {
                 continue;
             }
 

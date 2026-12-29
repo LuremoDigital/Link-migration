@@ -254,12 +254,12 @@ class AuditService extends Component
         ],
         [
             'pattern' => 'verbb\\hyper\\links\\',
-            'replacement' => 'entry, asset, category, email, tel, sms, url',
+            'replacement' => 'entry, asset, category, product, email, tel, sms, url',
             'reason' => 'Hyper type checks often use class names; Craft LinkData `.type` uses short handles.',
         ],
         [
             'pattern' => 'verbb\\\\hyper\\\\links\\\\',
-            'replacement' => 'entry, asset, category, email, tel, sms, url',
+            'replacement' => 'entry, asset, category, product, email, tel, sms, url',
             'reason' => 'Escaped Hyper class-name checks in PHP strings must be rewritten to Craft LinkData short handles.',
         ],
         [
@@ -571,6 +571,7 @@ class AuditService extends Component
             'allowAnchors' => property_exists(Url::class, 'allowAnchors'),
             'allowCustomSchemes' => property_exists(Url::class, 'allowCustomSchemes'),
             'sms' => MappingStrategyService::supportsLinkType('sms'),
+            'product' => MappingStrategyService::supportsLinkType('product'),
         ];
     }
 
@@ -580,6 +581,7 @@ class AuditService extends Component
             'asset' => \craft\elements\Asset::class,
             'category' => \craft\elements\Category::class,
             'entry' => \craft\elements\Entry::class,
+            'product' => 'craft\\commerce\\elements\\Product',
         ];
         $available = [];
 

@@ -176,7 +176,7 @@ $class = 'verbb\\hyper\\links\\Phone';
 PHP,
         ], []), 'replacement');
 
-        self::assertSame(array_fill(0, 2, 'entry, asset, category, email, tel, sms, url'), $replacements);
+        self::assertSame(array_fill(0, 2, 'entry, asset, category, product, email, tel, sms, url'), $replacements);
     }
 
     public function testMismatchScannerPreservesTypedLinkTextHelperSemanticsInGuidance(): void

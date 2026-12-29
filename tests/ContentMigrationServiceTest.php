@@ -61,6 +61,19 @@ final class TypedLinkFixture extends \yii\base\Model
     }
 }
 
+final class ProductLinkTypeFixture extends \craft\fields\linktypes\BaseElementLinkType
+{
+    public static function id(): string
+    {
+        return 'product';
+    }
+
+    protected static function elementType(): string
+    {
+        return \craft\elements\Entry::class;
+    }
+}
+
 final class TypedSiteLinkFixture extends \yii\base\Model
 {
     public ?int $linkedSiteId = null;
@@ -113,6 +126,8 @@ final class ContentMigrationServiceTest extends TestCase
     private function changeLinkTypes(array $types): void
     {
         (new Link())->getLinkTypes();
+        // Commerce itself is not installed for the tests.
+        class_exists('craft\\commerce\\linktypes\\Product') || class_alias(ProductLinkTypeFixture::class, 'craft\\commerce\\linktypes\\Product');
         $registered = new \ReflectionProperty(Link::class, '_types');
         $this->previousLinkTypes ??= $registered->getValue();
         $registered->setValue(null, array_filter([...$registered->getValue(), ...$types]));
@@ -611,6 +626,63 @@ final class ContentMigrationServiceTest extends TestCase
         // These can still work in Hyper, or do not say what they point to.
         self::assertSame('unsupported', $convert('convertHyperValue', ['type' => 'entry', 'linkValue' => 15], true)['status']);
         self::assertSame('unsupported', $convert('convertHyperValue', ['type' => 'entry', 'linkValue' => 'x'])['status']);
+    }
+
+    public function testConvertsProductLinksWhenCommerceHasTheType(): void
+    {
+        $service = new class extends ContentMigrationService {
+            protected function findLinkedElement(string $type, int $elementId, mixed $siteId): ?ElementInterface
+            {
+                return null;
+            }
+
+            protected function isDerivative(int $elementId): bool
+            {
+                return false;
+            }
+        };
+        $convert = static fn(string $method, array $value): array => (new \ReflectionMethod(ContentMigrationService::class, $method))->invoke($service, $value, 1);
+        $product = $this->createStub(\craft\elements\Entry::class);
+        $product->method('getCanonicalId')->willReturn(15);
+        $product->siteId = 2;
+
+        foreach ([
+            'convertHyperValue' => ['type' => 'verbb\\hyper\\links\\Product', 'linkValue' => [15], 'linkSiteId' => 2, 'linkText' => 'Buy'],
+            'convertTypedLinkValue' => ['type' => 'craftCommerce-product', 'linkedId' => 15, 'linkedSiteId' => 2, 'customText' => 'Buy'],
+        ] as $method => $link) {
+            // Without the type, nothing is copied, or only the address with a warning.
+            $this->changeLinkTypes(['product' => null]);
+            self::assertSame('unsupported', $convert($method, $link)['status'], $method);
+
+            $this->changeLinkTypes(['product' => ProductLinkTypeFixture::class]);
+            foreach ([false, true] as $isDead) {
+                $conversion = $convert($method, $link + ($isDead ? [] : ['element' => $product]));
+                self::assertSame('ok', $conversion['status'], $method);
+                self::assertSame($isDead, $conversion['isDead'], $method);
+                self::assertSame([], $conversion['warnings'], $method);
+                self::assertSame(['type' => 'product', 'value' => '{product:15@2:url}', 'label' => 'Buy'], $conversion['payload'], $method);
+            }
+        }
+
+        $isCurrent = new \ReflectionMethod(ContentMigrationService::class, 'migratedTargetIsCurrent');
+        $field = new Link(['handle' => 'ctaNative', 'types' => ['product'], 'showLabelField' => true]);
+        foreach (['{product:15@2:url}' => true, '{product:15@1:url}' => false, '{product:16@2:url}' => false] as $stored => $expected) {
+            $element = $this->elementWithNativeValue(['type' => 'product', 'value' => $stored, 'label' => 'Buy']);
+            self::assertSame($expected, $isCurrent->invoke($service, $element, $field, $conversion['payload']), $stored);
+        }
+    }
+
+    public function testHyperProductLinkBecomesAUrlWithAWarningWithoutTheType(): void
+    {
+        $this->changeLinkTypes(['product' => null]);
+        $product = $this->createStub(\craft\elements\Entry::class);
+        $product->method('getUrl')->willReturn('https://example.test/products/mug');
+
+        $conversion = (new \ReflectionMethod(ContentMigrationService::class, 'convertHyperValue'))
+            ->invoke(new ContentMigrationService(), ['type' => 'product', 'linkValue' => 15, 'element' => $product], 1);
+
+        self::assertSame(['type' => 'url', 'value' => 'https://example.test/products/mug'], $conversion['payload']);
+        self::assertSame(['Hyper product links were migrated as native URL links.'], $conversion['warnings']);
     }
 
     public function testNativeLinkToTheElementInAnotherSiteIsNotCurrent(): void
