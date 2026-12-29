@@ -134,6 +134,8 @@ If the link is in an old revision, you cannot edit it. Fix save errors and field
 php craft utils/prune-revisions --max-revisions=0
 ```
 
+This does not remove old revisions of something in the trash. If you do not need that item, delete it permanently. Otherwise, restore it first.
+
 ### Let a coding agent do it
 
 If something needs manual work, the guide writes a prompt for a coding agent, such as Claude Code or Cursor. It covers what the guide found in that run: links that hold up their field, template lines, fields that are skipped, and errors. Open the agent in your project and paste the line that the guide shows:

@@ -89,6 +89,7 @@ class AgentPromptService extends Component
      * @param array<string, string[]> $failedFields The field handles for each action that failed
      * @param array<string, string> $reports The path of the JSON report of each action
      * @param int[] $revisionIds The elements in the problems that are an old revision, or are in one
+     * @param bool $isBlockedByTrashedRevision Whether one of those belongs to something in the trash
      * @return string The path of the prompt
      */
     public function write(
@@ -99,9 +100,10 @@ class AgentPromptService extends Component
         array $reports = [],
         bool $isBlockedByRevision = false,
         array $revisionIds = [],
+        bool $isBlockedByTrashedRevision = false,
     ): string {
         $path = LinkMigrator::$plugin->getReport()->directory() . DIRECTORY_SEPARATOR . self::FILE_NAME;
-        $prompt = $this->render($plans, $problems, $templateChanges, $failedFields, $reports, $isBlockedByRevision, $revisionIds);
+        $prompt = $this->render($plans, $problems, $templateChanges, $failedFields, $reports, $isBlockedByRevision, $revisionIds, $isBlockedByTrashedRevision);
         if (file_put_contents($path, $prompt) === false) {
             throw new \RuntimeException(sprintf('Could not write the prompt for a coding agent: %s', $path));
         }
@@ -120,6 +122,7 @@ class AgentPromptService extends Component
         array $reports = [],
         bool $isBlockedByRevision = false,
         array $revisionIds = [],
+        bool $isBlockedByTrashedRevision = false,
     ): string {
         $canChangeFields = LinkMigrator::$plugin->getPlan()->canChangeFields();
         $plans = array_filter($plans, static fn(FieldPlan $plan) => $plan->step !== FieldPlan::STEP_UNUSED);
@@ -127,7 +130,7 @@ class AgentPromptService extends Component
 
         $tasks = array_filter([
             'Solve the errors' => $this->errorLines($failedFields, $reports, $canChangeFields),
-            'Fix the links that cannot be copied' => $this->linkLines($problems, $reports, $isBlockedByRevision, $revisionIds, $canChangeFields),
+            'Fix the links that cannot be copied' => $this->linkLines($problems, $reports, $isBlockedByRevision, $revisionIds, $isBlockedByTrashedRevision, $canChangeFields),
             'Rebuild the fields that cannot be migrated' => $this->fieldLines($skipped, $canChangeFields),
             'Check the templates' => $this->templateLines($templateChanges, $plans, $canChangeFields && $problems !== []),
         ]);
@@ -237,7 +240,7 @@ class AgentPromptService extends Component
         return $lines;
     }
 
-    private function linkLines(array $problems, array $reports, bool $isBlockedByRevision, array $revisionIds, bool $canChangeFields): array
+    private function linkLines(array $problems, array $reports, bool $isBlockedByRevision, array $revisionIds, bool $isBlockedByTrashedRevision, bool $canChangeFields): array
     {
         if ($problems === []) {
             return [];
@@ -276,6 +279,16 @@ class AgentPromptService extends Component
                 '### Old revisions',
                 '',
                 'Solve everything else first, such as errors, field settings and updates of Craft or Commerce, and retry. If a link in an old revision still blocks migration, explain the remaining problem to the person. As a last resort, `php craft utils/prune-revisions --max-revisions=0` deletes ALL old revisions across the site. That loses data, so ask first. Preview with `--dry-run=1`. Only proceed at the end with explicit approval and a fresh database backup.',
+            );
+        }
+
+        if ($isBlockedByTrashedRevision) {
+            array_push(
+                $lines,
+                '',
+                '### Old revisions of something in the trash',
+                '',
+                'Removing old revisions does not remove these. To find the item, follow `getOwner()` of a nested entry to the outermost owner. If that owner, or the element itself if it has none, is a revision with `trashed` on, its `canonicalId` is the ID of the item in the trash. Never delete or restore only a nested entry: the item would come back without it. Ask the person for each of those items whether it can be deleted permanently, which also deletes its revisions and cannot be undone, or has to be restored. A restored item has its old revisions back, and they need the same decision as other old revisions. Only delete with explicit approval and a fresh database backup, and do not empty the whole trash.',
             );
         }
 
