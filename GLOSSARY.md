@@ -22,6 +22,10 @@ The record, in one environment, of which native field belongs to which source fi
 The command that leads a person through all steps of a migration.
 _Avoid_: Wizard (that was the Control Panel screen removed in 1.5.0)
 
+**Agent prompt**:
+The file with which a coding agent can do the manual work that the guide found. It stops before the switch-over.
+_Avoid_: Prompt (for a question that the guide asks)
+
 **Separate commands**:
 The commands that each perform one step without questions, for scripts and CI.
 

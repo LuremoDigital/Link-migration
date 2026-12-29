@@ -5,6 +5,7 @@ namespace luremo\linkmigrator;
 use Craft;
 use craft\base\Plugin;
 use craft\console\Application as ConsoleApplication;
+use luremo\linkmigrator\services\AgentPromptService;
 use luremo\linkmigrator\services\AuditService;
 use luremo\linkmigrator\services\ContentMigrationService;
 use luremo\linkmigrator\services\CutoverService;
@@ -30,6 +31,7 @@ class LinkMigrator extends Plugin
         self::$plugin = $this;
 
         $this->setComponents([
+            'agentPrompt' => AgentPromptService::class,
             'audit' => AuditService::class,
             'mappingStrategy' => MappingStrategyService::class,
             'fieldMigration' => FieldMigrationService::class,
@@ -45,6 +47,12 @@ class LinkMigrator extends Plugin
             $this->controllerNamespace = 'luremo\\linkmigrator\\console\\controllers';
             $this->defaultRoute = 'guide';
         }
+    }
+
+    public function getAgentPrompt(): AgentPromptService
+    {
+        /** @var AgentPromptService */
+        return $this->get('agentPrompt');
     }
 
     public function getAudit(): AuditService
