@@ -5,6 +5,7 @@ namespace luremo\linkmigrator\console\controllers;
 use Craft;
 use craft\base\ElementInterface;
 use craft\console\Controller;
+use craft\elements\Entry;
 use craft\helpers\Console;
 use luremo\linkmigrator\LinkMigrator;
 use luremo\linkmigrator\models\AuditResult;
@@ -13,6 +14,7 @@ use luremo\linkmigrator\models\FieldAudit;
 use luremo\linkmigrator\models\FieldPlan;
 use luremo\linkmigrator\services\AgentPromptService;
 use luremo\linkmigrator\services\ContentMigrationService;
+use yii\base\InvalidConfigException;
 use yii\console\ExitCode;
 
 /**
@@ -751,19 +753,36 @@ class GuideController extends Controller
     private function describe(ElementInterface $element): string
     {
         $root = $this->rootElement($element);
-        $label = "“{$root->getUiLabel()}”";
+        $isInDeletedSection = $this->isInDeletedSection($root);
+        $label = '“' . ($isInDeletedSection ? $root : $root->getUiLabel()) . '”';
         if ($root !== $element) {
             $label .= ', in a nested ' . $element::lowerDisplayName();
         }
         if (Craft::$app->getIsMultiSite()) {
             $label .= ", site {$element->getSite()->handle}";
         }
+        if ($isInDeletedSection) {
+            $label .= ', in a deleted section';
+        }
 
         return match (true) {
             $root->getIsRevision() => "$label, an old revision" . ($root->trashed ? ' of something in the trash' : ''),
             $root->trashed => "$label, in the trash",
-            default => $label . ($root->getIsDraft() ? ', a draft' : '') . '  ' . $root->getCpEditUrl(),
+            default => $label . ($root->getIsDraft() ? ', a draft' : '') . ($isInDeletedSection ? '' : '  ' . $root->getCpEditUrl()),
         };
+    }
+
+    /**
+     * Craft keeps the entries of a deleted section for a while, but throws when you ask for their label or edit URL.
+     */
+    private function isInDeletedSection(ElementInterface $element): bool
+    {
+        try {
+            $element instanceof Entry && $element->getSection();
+            return false;
+        } catch (InvalidConfigException) {
+            return true;
+        }
     }
 
     private function rootElement(ElementInterface $element): ElementInterface
