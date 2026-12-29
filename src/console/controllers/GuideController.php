@@ -47,6 +47,7 @@ class GuideController extends Controller
     // What this run found for the prompt for a coding agent.
     private bool $hasManualWork = false;
     private bool $isBlockedByRevision = false;
+    private bool $isBlockedByTrashedRevision = false;
     /** @var int[] The elements with a problem that are an old revision, or are in one */
     private array $revisionIds = [];
     private array $problems = [];
@@ -482,6 +483,7 @@ class GuideController extends Controller
             $this->reports,
             $this->isBlockedByRevision,
             $this->revisionIds,
+            $this->isBlockedByTrashedRevision,
         );
         $this->line("\nA coding agent, such as Claude Code or Cursor, can do the manual work for you. Open it in your project and paste this:");
         $this->stdout("  Read {$this->relativePath($path)} and follow it.\n", Console::FG_CYAN);
@@ -600,6 +602,7 @@ class GuideController extends Controller
     private function showProblems(ContentMigrationResult $result): array
     {
         $this->isBlockedByRevision = false;
+        $this->isBlockedByTrashedRevision = false;
         $this->revisionIds = [];
         $problems = $this->problems($result);
         foreach ($problems as $message => $items) {
@@ -615,17 +618,13 @@ class GuideController extends Controller
                 if ($element === null) {
                     continue;
                 }
-                if ($this->rootElement($element)->getIsRevision()) {
+                $root = $this->rootElement($element);
+                if ($root->getIsRevision()) {
                     $revisions[] = $this->describe($element);
                     $this->revisionIds[] = (int)$item['elementId'];
-                    foreach ($item['warnings'] ?? [] as $warning) {
-                        // An update of Commerce solves this one.
-                        if (preg_match('/[ "](?:craftcommerce-)?product(?:"|$)/', $warning)) {
-                            continue;
-                        }
-                        foreach (self::REVISION_WARNINGS as $template) {
-                            $this->isBlockedByRevision = $this->isBlockedByRevision || AgentPromptService::isMessage($warning, $template);
-                        }
+                    if ($this->needsAnEdit($item['warnings'] ?? [])) {
+                        // Craft does not find the revisions of something in the trash when it prunes them.
+                        $root->trashed ? $this->isBlockedByTrashedRevision = true : $this->isBlockedByRevision = true;
                     }
                 } else {
                     $current[] = $this->describe($element);
@@ -644,8 +643,31 @@ class GuideController extends Controller
         if ($this->isBlockedByRevision) {
             $this->line("\n  A revision cannot be edited. Solve everything else first, such as errors, field settings and updates of Craft or Commerce, and retry. If a link in an old revision still blocks migration and you can discard all old revisions, back up the database before running `php craft utils/prune-revisions --max-revisions=0`.");
         }
+        if ($this->isBlockedByTrashedRevision) {
+            $this->line("\n  An old revision of something in the trash stays when you remove old revisions. Delete that item permanently from the trash if you do not need it. Otherwise, restore it first and run the guide again.");
+        }
         $this->line('');
         return $problems;
+    }
+
+    /**
+     * @param string[] $warnings The warnings of one link
+     */
+    private function needsAnEdit(array $warnings): bool
+    {
+        foreach ($warnings as $warning) {
+            // An update of Commerce solves this one.
+            if (preg_match('/[ "](?:craftcommerce-)?product(?:"|$)/', $warning)) {
+                continue;
+            }
+            foreach (self::REVISION_WARNINGS as $template) {
+                if (AgentPromptService::isMessage($warning, $template)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     private function showDeadLinks(ContentMigrationResult $result): void
@@ -734,7 +756,7 @@ class GuideController extends Controller
         }
 
         return match (true) {
-            $root->getIsRevision() => "$label, an old revision",
+            $root->getIsRevision() => "$label, an old revision" . ($root->trashed ? ' of something in the trash' : ''),
             $root->trashed => "$label, in the trash",
             default => $label . ($root->getIsDraft() ? ', a draft' : '') . '  ' . $root->getCpEditUrl(),
         };
