@@ -219,6 +219,8 @@ final class ContentMigrationServiceTest extends TestCase
 
     public function testKeepsHyperTitleAndAriaLabel(): void
     {
+        $this->requireAdvancedFields();
+
         $conversion = $this->convertHyperUrlWithAttributes(new Link([
             'types' => ['url'],
             'advancedFields' => ['title', 'ariaLabel'],
@@ -235,6 +237,8 @@ final class ContentMigrationServiceTest extends TestCase
 
     public function testWarnsWhenPreparedFieldDropsHyperAttributes(): void
     {
+        $this->requireAdvancedFields();
+
         $conversion = $this->convertHyperUrlWithAttributes(new Link([
             'types' => ['url'],
             'advancedFields' => ['title'],
@@ -248,6 +252,8 @@ final class ContentMigrationServiceTest extends TestCase
 
     public function testWarnsWhenPreparedFieldDropsOrdinaryHyperSettings(): void
     {
+        $this->requireAdvancedFields();
+
         $service = new ContentMigrationService();
         $conversion = (new \ReflectionMethod($service, 'convertHyperValue'))->invoke($service, [
             'type' => 'url',
@@ -295,6 +301,8 @@ final class ContentMigrationServiceTest extends TestCase
 
     public function testMapsHyperCustomAttributesWithANativePlace(): void
     {
+        $this->requireAdvancedFields();
+
         $conversion = $this->convertHyperUrlWithCustomAttributes([
             ['attribute' => 'ID', 'value' => 'cta'],
             ['attribute' => 'rel', 'value' => 'nofollow  sponsored'],
@@ -323,6 +331,8 @@ final class ContentMigrationServiceTest extends TestCase
 
     public function testMapsAHyperDownloadAttributeWithoutAFilename(): void
     {
+        $this->requireAdvancedFields();
+
         $conversion = $this->convertHyperUrlWithCustomAttributes([['attribute' => 'download', 'value' => '']]);
 
         self::assertTrue($conversion['payload']['download']);
@@ -332,6 +342,8 @@ final class ContentMigrationServiceTest extends TestCase
 
     public function testReportsHyperCustomAttributesThatCraftWouldChange(): void
     {
+        $this->requireAdvancedFields();
+
         // Craft turns `md:flex` into `md-flex`, ignores an empty value, and its target is a switch for `_blank`.
         $conversion = $this->convertHyperUrlWithCustomAttributes([
             ['attribute' => 'class', 'value' => 'md:flex'],
@@ -351,6 +363,8 @@ final class ContentMigrationServiceTest extends TestCase
 
     public function testNamesTheAdvancedFieldThatAHyperCustomAttributeNeeds(): void
     {
+        $this->requireAdvancedFields();
+
         $conversion = $this->convertHyperUrlWithCustomAttributes(
             [['attribute' => 'download', 'value' => 'prices.pdf'], ['attribute' => 'rel', 'value' => 'nofollow']],
             [],
@@ -365,6 +379,8 @@ final class ContentMigrationServiceTest extends TestCase
 
     public function testNativeValueWithoutTheHyperCustomAttributesIsNotCurrent(): void
     {
+        $this->requireAdvancedFields();
+
         $method = new \ReflectionMethod(ContentMigrationService::class, 'migratedTargetIsCurrent');
         $conversion = $this->convertHyperUrlWithCustomAttributes(
             [['attribute' => 'class', 'value' => 'wide'], ['attribute' => 'id', 'value' => 'cta']],
@@ -392,6 +408,8 @@ final class ContentMigrationServiceTest extends TestCase
 
     public function testNativeValueIsOnlyCurrentWhenEveryAttributeMatches(): void
     {
+        $this->requireAdvancedFields();
+
         $method = new \ReflectionMethod(ContentMigrationService::class, 'migratedTargetIsCurrent');
         $link = ['type' => 'url', 'value' => 'https://example.test'];
         $expected = $link + ['label' => 'New text', 'target' => '_blank', 'title' => 'Title text', 'urlSuffix' => 'a=1'];
@@ -526,12 +544,27 @@ final class ContentMigrationServiceTest extends TestCase
 
     private function nativeField(array $config = []): Link
     {
-        return new Link($config + [
+        return $this->linkField($config + [
             'handle' => 'ctaNative',
             'types' => ['url', 'entry'],
             'showLabelField' => true,
             'advancedFields' => ['target', 'urlSuffix', 'title', 'class', 'id', 'rel', 'ariaLabel', 'download'],
         ]);
+    }
+
+    /**
+     * Leaves the advanced fields out on Craft 5.5, for tests that do not depend on them.
+     */
+    private function linkField(array $config): Link
+    {
+        return new Link(property_exists(Link::class, 'advancedFields') ? $config : array_diff_key($config, ['advancedFields' => true]));
+    }
+
+    private function requireAdvancedFields(): void
+    {
+        if (!property_exists(Link::class, 'advancedFields')) {
+            self::markTestSkipped('Craft links have a URL suffix, title, class, ID, rel and ARIA label since 5.6.');
+        }
     }
 
     private function elementWithNativeValue(?array $value, bool $isRevision = false): ElementInterface
@@ -995,15 +1028,17 @@ final class ContentMigrationServiceTest extends TestCase
             );
         }
 
+        // Craft has the setting for custom schemes since 5.7.
+        $hasCustomSchemes = property_exists(\craft\fields\linktypes\Url::class, 'allowCustomSchemes');
         $relaxedField = new Link([
             'types' => ['url'],
             'typeSettings' => ['url' => [
                 'allowRootRelativeUrls' => true,
                 'allowAnchors' => true,
-                'allowCustomSchemes' => true,
+                ...($hasCustomSchemes ? ['allowCustomSchemes' => true] : []),
             ]],
         ]);
-        foreach (['/pricing', '#pricing', 'webcal:pricing'] as $value) {
+        foreach (['/pricing', '#pricing', ...($hasCustomSchemes ? ['webcal:pricing'] : [])] as $value) {
             self::assertSame(
                 'ok',
                 $method->invoke($service, $conversion($value), $relaxedField, 'typed-link')['status'],
@@ -1041,6 +1076,8 @@ final class ContentMigrationServiceTest extends TestCase
 
     public function testNormalizesTypedLinkQuerySuffixWithoutDiscardingLink(): void
     {
+        $this->requireAdvancedFields();
+
         $method = new \ReflectionMethod(ContentMigrationService::class, 'validateTargetPayload');
         $conversion = $method->invoke(new ContentMigrationService(), [
             'status' => 'ok',
@@ -1275,7 +1312,7 @@ final class ContentMigrationServiceTest extends TestCase
         return (new \ReflectionMethod($service, 'validateTargetPayload'))->invoke(
             $service,
             $conversion,
-            new Link(['types' => ['url'], 'advancedFields' => $advancedFields]),
+            $this->linkField(['types' => ['url'], 'advancedFields' => $advancedFields]),
             'hyper',
         );
     }
