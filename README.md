@@ -134,7 +134,7 @@ If the link is in an old revision, you cannot edit it. Fix save errors and field
 php craft utils/prune-revisions --max-revisions=0
 ```
 
-This does not remove old revisions of something in the trash. Delete that item permanently, or restore it first.
+This does not remove old revisions of something in the trash. If you do not need that item, delete it permanently. Otherwise, restore it first.
 
 ### Let a coding agent do it
 

@@ -288,7 +288,7 @@ class AgentPromptService extends Component
                 '',
                 '### Old revisions of something in the trash',
                 '',
-                'Removing old revisions does not remove these. The `canonicalId` of such a revision is the ID of the item in the trash. Ask the person for each of those items whether it can be deleted permanently, which also deletes its revisions and cannot be undone, or has to be restored. A restored item has its old revisions back, and they need the same decision as other old revisions. Do not empty the whole trash.',
+                'Removing old revisions does not remove these. To find the item, follow `getOwner()` of a nested entry to the outermost owner. If that owner, or the element itself if it has none, is a revision with `trashed` on, its `canonicalId` is the ID of the item in the trash. Never delete or restore only a nested entry: the item would come back without it. Ask the person for each of those items whether it can be deleted permanently, which also deletes its revisions and cannot be undone, or has to be restored. A restored item has its old revisions back, and they need the same decision as other old revisions. Only delete with explicit approval and a fresh database backup, and do not empty the whole trash.',
             );
         }
 

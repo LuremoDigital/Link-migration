@@ -624,7 +624,11 @@ class GuideController extends Controller
                     $this->revisionIds[] = (int)$item['elementId'];
                     if ($this->needsAnEdit($item['warnings'] ?? [])) {
                         // Craft does not find the revisions of something in the trash when it prunes them.
-                        $root->trashed ? $this->isBlockedByTrashedRevision = true : $this->isBlockedByRevision = true;
+                        if ($root->trashed) {
+                            $this->isBlockedByTrashedRevision = true;
+                        } else {
+                            $this->isBlockedByRevision = true;
+                        }
                     }
                 } else {
                     $current[] = $this->describe($element);
@@ -644,7 +648,7 @@ class GuideController extends Controller
             $this->line("\n  A revision cannot be edited. Solve everything else first, such as errors, field settings and updates of Craft or Commerce, and retry. If a link in an old revision still blocks migration and you can discard all old revisions, back up the database before running `php craft utils/prune-revisions --max-revisions=0`.");
         }
         if ($this->isBlockedByTrashedRevision) {
-            $this->line("\n  An old revision of something in the trash stays when you remove old revisions. Delete that item permanently from the trash if you do not need it. Otherwise, restore it first and run the guide again.");
+            $this->line("\n  An old revision of something in the trash stays when you remove old revisions. If you do not need that item, back up the database and delete it permanently from the trash. Otherwise, restore it first and run the guide again.");
         }
         $this->line('');
         return $problems;

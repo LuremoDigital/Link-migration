@@ -91,6 +91,8 @@ final class AgentPromptServiceTest extends TestCase
 
         self::assertStringContainsString('### Old revisions of something in the trash', $prompt);
         self::assertStringContainsString('cannot be undone', $prompt);
+        self::assertStringContainsString('Never delete or restore only a nested entry', $prompt);
+        self::assertStringContainsString('a fresh database backup', $prompt);
         self::assertStringNotContainsString('prune-revisions', $prompt);
     }
 
