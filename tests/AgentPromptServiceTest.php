@@ -34,9 +34,10 @@ final class AgentPromptServiceTest extends TestCase
         self::assertStringContainsString('`storage/report.json`', $prompt);
         self::assertStringContainsString('content --field=cta --force=1', $prompt);
         self::assertStringNotContainsString(self::INJECTION, $prompt);
-        // The cause and how to solve it, and nothing about templates, other fields or revisions.
+        // One cause, the copy instructions and a follow-up check for this field.
         self::assertSame(2, substr_count($prompt, "\n### "));
-        self::assertSame(1, substr_count($prompt, "\n## Task "));
+        self::assertStringContainsString('## Task 2: Check the templates', $prompt);
+        self::assertSame(2, substr_count($prompt, "\n## Task "));
     }
 
     public static function linkProblems(): array
@@ -73,8 +74,24 @@ final class AgentPromptServiceTest extends TestCase
         );
 
         self::assertStringContainsString("- `cta`, elements 7, 9, in old revisions 8\n", $prompt);
-        // A field that is ready can still have lines of code that need a change.
-        self::assertStringContainsString('also for the fields above that are ready to switch over', $prompt);
+        self::assertStringContainsString('migrate/mismatches --field=cta', $prompt);
+        self::assertStringNotContainsString('migrate/mismatches`', $prompt);
+    }
+
+    public function testChecksOnlyFieldsInThisMigration(): void
+    {
+        $prompt = $this->render(
+            [$this->plan('cta', FieldPlan::STEP_CONTENT), $this->plan('more', FieldPlan::STEP_FINALIZE), $this->plan('navigation', FieldPlan::STEP_UNSUPPORTED)],
+            problems: ['cta: saveElement() returned false.' => [['elementId' => 7]]],
+            reports: ['content' => 'storage/report.json'],
+            revisionIds: [7],
+        );
+
+        self::assertStringContainsString('migrate/mismatches --field=cta', $prompt);
+        self::assertStringContainsString('migrate/mismatches --field=more', $prompt);
+        self::assertStringNotContainsString('migrate/mismatches --field=navigation', $prompt);
+        self::assertStringContainsString('`navigation`: Rebuilding is optional', $prompt);
+        self::assertStringNotContainsString('prune-revisions', $prompt);
     }
 
     #[DataProvider('unsupportedReasons')]

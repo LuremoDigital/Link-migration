@@ -128,7 +128,7 @@ URL, entry, asset, category, Commerce product, email, phone and SMS links move w
 
 “Holds up” means that the field cannot be switched over until you fix the link and run the guide again. Your other fields can go ahead.
 
-If the link is in an old revision, you cannot edit it. If you do not need any of your old revisions, back up the database and delete them all:
+If the link is in an old revision, you cannot edit it. Fix save errors and field settings first, then retry the copy. Only if the old content still blocks migration and you can discard **all** old revisions, back up the database and preview the command with `--dry-run=1` before deleting them:
 
 ```bash
 php craft utils/prune-revisions --max-revisions=0

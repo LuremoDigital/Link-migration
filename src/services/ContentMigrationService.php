@@ -34,7 +34,6 @@ use yii\db\BaseActiveRecord;
 class ContentMigrationService extends Component
 {
     // The prompt for a coding agent recognizes these warnings, and has to say how to solve each of them.
-    // Only a warning that a field setting can solve has the words "native Link field", which tell the guide so.
     public const CLEARED_WARNING = 'The source link was cleared after it was copied, but the native field still has it. Clear the native field too, or fill in the source link again. Then run the content migration again.';
 
     public const TYPE_WARNING = 'Unsupported %s type for content migration: %s';
