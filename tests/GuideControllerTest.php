@@ -23,11 +23,13 @@ use PHPUnit\Framework\TestCase;
 final class GuideControllerTest extends TestCase
 {
     #[DataProvider('revisionWarnings')]
-    public function testAdvisesToPruneOnlyIfNothingElseHelps(string $warning, bool $isAdvised): void
+    public function testAdvisesToPruneOnlyIfNothingElseHelps(string $warning, bool $isAdvised, bool $isTrashed = false): void
     {
+        $trashAdvice = 'Delete that item permanently from the trash';
         $revision = $this->createStub(Entry::class);
         $revision->method('getIsRevision')->willReturn(true);
         $revision->method('getUiLabel')->willReturn('Our launch');
+        $revision->trashed = $isTrashed;
 
         $plugin = $this->createStub(LinkMigrator::class);
         $plugin->method('getContentMigration')->willReturn(new ContentMigrationService());
@@ -60,7 +62,9 @@ final class GuideControllerTest extends TestCase
             $item = ['field' => 'cta', 'elementId' => 7, 'siteId' => 1];
             $result->recordError($item + ['reason' => 'saveElement() returned false.']);
             $result->addWarning($item + ['warnings' => ['Unknown warning.', 'Prepared native Link field rejects the value.']]);
-            self::assertStringNotContainsString('prune-revisions', $this->capture('showProblems', $result));
+            $output = $this->capture('showProblems', $result);
+            self::assertStringNotContainsString('prune-revisions', $output);
+            self::assertStringNotContainsString($trashAdvice, $output);
 
             $result = new ContentMigrationResult();
             $result->addWarning($item + ['warnings' => [$warning]]);
@@ -69,8 +73,9 @@ final class GuideControllerTest extends TestCase
             Craft::$app = $previousApp;
         }
 
-        self::assertStringContainsString('“Our launch”, an old revision', $output);
-        self::assertSame($isAdvised, str_contains($output, '`php craft utils/prune-revisions --max-revisions=0`'));
+        self::assertStringContainsString('“Our launch”, an old revision' . ($isTrashed ? ' of something in the trash' : '') . "\n", $output);
+        self::assertSame($isAdvised && !$isTrashed, str_contains($output, '`php craft utils/prune-revisions --max-revisions=0`'));
+        self::assertSame($isAdvised && $isTrashed, str_contains($output, $trashAdvice));
     }
 
     public static function revisionWarnings(): array
@@ -87,6 +92,8 @@ final class GuideControllerTest extends TestCase
             'Linkit product' => [sprintf(ContentMigrationService::TYPE_WARNING, 'Linkit link', 'product'), false],
             'Hyper product with an address' => [sprintf(ContentMigrationService::TYPE_AS_URL_WARNING, 'product'), false],
             'product of another plugin' => [sprintf(ContentMigrationService::TYPE_WARNING, 'Linkit link', 'acme\\links\\product'), true],
+            'in the trash' => [sprintf(ContentMigrationService::TYPE_WARNING, 'Typed Link', 'site'), true, true],
+            'in the trash, solved by an update' => [ContentMigrationService::SMS_WARNING, false, true],
             'solved by turning the type on' => ['Typed Link could not load the stored "email" link. Restore its type or replace the link before migrating.', false],
         ];
     }
