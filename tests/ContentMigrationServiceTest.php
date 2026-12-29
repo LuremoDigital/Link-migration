@@ -501,6 +501,10 @@ final class ContentMigrationServiceTest extends TestCase
             'the native link was changed by hand' => [false, ['label' => 'By hand'] + $native, $hyper],
             'in a revision' => [true, $native, $hyper, 'hyper', true],
             'an earlier version put a plus in it' => [true, ['value' => 'https://example.test/a+b'] + $native, ['linkValue' => 'https://example.test/a b'] + $hyper],
+            'Linkit already escaped spaces, so the plus was entered by hand' => [
+                false, ['type' => 'url', 'value' => 'https://example.test/a+b'],
+                ['type' => 'presseddigital\\linkit\\models\\Url', 'value' => 'https://example.test/a b'], 'linkit',
+            ],
             'copied with a space in it' => [true, ['value' => 'https://example.test/a%20b'] + $native, ['linkValue' => 'https://example.test/a b'] + $hyper],
             'Craft dropped the source value' => [false, $native, $hyper, 'hyper', false, false],
             'Typed Link' => [true, $native, $typed, 'typed-link', false, false],
@@ -988,7 +992,10 @@ final class ContentMigrationServiceTest extends TestCase
             'checkboxes' => [Checkboxes::class, ['options' => $options], [['base64:YQ=='], '', []], [['base64:YQ==', 'base64:Yg=='], ['base64:Yg==']]],
             'text' => [PlainText::class, [], ['', ' ', null], ['Note', '0']],
             'date' => [Date::class, [], [$date(''), '', null], [$date('12/29/2026')]],
-            'field that is gone' => [PlainText::class, ['uid' => 'gone'], ['', false, 0, $number(''), $date('')], ['Note', '1', [7], $number('7')]],
+            'field that is gone' => [
+                PlainText::class, ['uid' => 'gone'], ['', false, 0, $number(''), $date('')],
+                ['Note', '1', [7], $number('7'), $number('0'), ['value' => 0, 'locale' => 'en'], '0'],
+            ],
         ];
     }
 
@@ -1014,7 +1021,7 @@ final class ContentMigrationServiceTest extends TestCase
         $isEmpty = new \ReflectionMethod(ContentMigrationService::class, 'isEmptyHyperValue');
 
         foreach (['place-uid', 'note'] as $key) {
-            foreach ([['linkTypeHandle' => 'entry', 'linkValue' => []], ['type' => 'verbb\\hyper\\links\\Url', 'handle' => 'url']] as $link) {
+            foreach ([['linkTypeHandle' => 'url', 'linkValue' => []], ['type' => 'verbb\\hyper\\links\\Url', 'handle' => 'url']] as $link) {
                 foreach ($untouched as $value) {
                     self::assertTrue($isEmpty->invoke($service, [...$link, 'fields' => [$key => $value]], $fieldAudit), json_encode($value));
                 }
@@ -1023,6 +1030,15 @@ final class ContentMigrationServiceTest extends TestCase
                 }
             }
         }
+    }
+
+    public function testAnotherLinkTypeCannotSupplyTheDefaultForALegacyHandle(): void
+    {
+        $service = $this->serviceWithCustomField(new Lightswitch(['default' => true]));
+        $audit = $this->auditWithCustomField();
+        $link = ['type' => 'verbb\\hyper\\links\\Entry', 'handle' => 'entry', 'fields' => ['note' => '1']];
+
+        self::assertFalse((new \ReflectionMethod($service, 'isEmptyHyperValue'))->invoke($service, $link, $audit));
     }
 
     public function testFilledInCustomFieldsWithoutADestinationHoldUpTheirFieldExceptInRevisions(): void
