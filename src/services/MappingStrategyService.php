@@ -4,6 +4,7 @@ namespace luremo\linkmigrator\services;
 
 use craft\base\Component;
 use craft\fields\Link;
+use craft\fields\linktypes\Sms;
 use luremo\linkmigrator\models\MappingDecision;
 
 class MappingStrategyService extends Component
@@ -18,9 +19,26 @@ class MappingStrategyService extends Component
         'url' => 'url',
     ];
 
+    /** Native types that not every installation has, with the class that has to provide them. */
+    private const OPTIONAL_TYPE_CLASSES = [
+        'sms' => Sms::class,
+    ];
+
+    /** The source types that need them. */
+    private const OPTIONAL_TYPE_MAP = [
+        'hyper' => ['sms' => 'sms'],
+    ];
+
     public static function supportsLegacyTargetField(string $linkClass = Link::class): bool
     {
         return property_exists($linkClass, 'showTargetField');
+    }
+
+    public static function supportsLinkType(string $type): bool
+    {
+        $class = self::OPTIONAL_TYPE_CLASSES[$type];
+
+        return ((new Link(['types' => [$type]]))->getLinkTypes()[$type] ?? null) instanceof $class;
     }
 
     public function decide(
@@ -71,6 +89,12 @@ class MappingStrategyService extends Component
 
             if (isset(self::TYPE_MAP[$normalized])) {
                 $decision->craftLinkTypes[] = self::TYPE_MAP[$normalized];
+                continue;
+            }
+
+            $optionalType = self::OPTIONAL_TYPE_MAP[$sourceKind][$normalized] ?? null;
+            if ($optionalType !== null && ($capabilities[$optionalType] ?? false)) {
+                $decision->craftLinkTypes[] = $optionalType;
                 continue;
             }
 

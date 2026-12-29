@@ -86,6 +86,18 @@ final class MappingStrategyServiceTest extends TestCase
         self::assertSame(['customTypeFallback'], $decision->lossyAttributes);
     }
 
+    public function testMapsHyperSmsLinksWhenCraftHasTheType(): void
+    {
+        $decision = $this->service()->decide([], ['url', 'sms'], false, [], capabilities: ['sms' => true]);
+        self::assertSame(MappingDecision::STATUS_SUPPORTED, $decision->status);
+        self::assertSame(['url', 'sms'], $decision->craftLinkTypes);
+
+        $decision = $this->service()->decide([], ['url', 'sms'], false, [], capabilities: ['sms' => false]);
+        self::assertSame(MappingDecision::STATUS_PARTIAL, $decision->status);
+        self::assertSame(['url'], $decision->craftLinkTypes);
+        self::assertStringContainsString('"sms"', $decision->unsupportedReasons[0]);
+    }
+
     public function testCustomFieldLayoutsRequireBackupAndPartialReview(): void
     {
         $decision = $this->service()->decide([], ['asset'], false, ['asset' => ['foo']]);

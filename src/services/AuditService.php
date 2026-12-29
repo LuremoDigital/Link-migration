@@ -254,12 +254,12 @@ class AuditService extends Component
         ],
         [
             'pattern' => 'verbb\\hyper\\links\\',
-            'replacement' => 'entry, asset, category, email, tel, url',
+            'replacement' => 'entry, asset, category, email, tel, sms, url',
             'reason' => 'Hyper type checks often use class names; Craft LinkData `.type` uses short handles.',
         ],
         [
             'pattern' => 'verbb\\\\hyper\\\\links\\\\',
-            'replacement' => 'entry, asset, category, email, tel, url',
+            'replacement' => 'entry, asset, category, email, tel, sms, url',
             'reason' => 'Escaped Hyper class-name checks in PHP strings must be rewritten to Craft LinkData short handles.',
         ],
         [
@@ -484,6 +484,10 @@ class AuditService extends Component
                 }
 
                 $handles[] = $this->normalizeHyperType((string)$type['type']);
+                // Hyper has no SMS type of its own: it turns the SMS type of a Craft Link field into a URL type with this name.
+                if (end($handles) === 'url' && in_array('sms', array_map('strtolower', [(string)($type['handle'] ?? ''), (string)($type['label'] ?? '')]), true)) {
+                    $handles[] = 'sms';
+                }
             } elseif (is_array($type)) {
                 if (($type['enabled'] ?? true) === false) {
                     continue;
@@ -566,6 +570,7 @@ class AuditService extends Component
             'allowRootRelativeUrls' => property_exists(Url::class, 'allowRootRelativeUrls'),
             'allowAnchors' => property_exists(Url::class, 'allowAnchors'),
             'allowCustomSchemes' => property_exists(Url::class, 'allowCustomSchemes'),
+            'sms' => MappingStrategyService::supportsLinkType('sms'),
         ];
     }
 

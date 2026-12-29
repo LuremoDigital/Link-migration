@@ -110,14 +110,15 @@ Does your site also run somewhere else? The new fields travel with your project 
 
 ## What does not move by itself
 
-URL, entry, asset, category, email and phone links move with their text and settings, as far as your Craft version supports them. These cases need your attention:
+URL, entry, asset, category, email, phone and SMS links move with their text and settings, as far as your Craft version supports them. These cases need your attention:
 
 | What you have | What happens | What you can do |
 | --- | --- | --- |
 | A field that allows multiple links | The field is skipped. Craft's Link field holds one link. | Rebuild it yourself, for example as a Matrix field with a Link field in it. Or keep the source plugin installed. |
 | A field that is used more than once in the same field layout | The field is skipped. | Give each place its own field first. |
 | A field that is also used inside Hyper links or Vizy blocks | The field is skipped. | Use a field of its own there, and keep the source plugin installed. |
-| Links to users, sites or products, embeds, SMS links and link types from other plugins | They hold up their field. A field that only allows such types is skipped. | Replace the link with a supported type, such as URL. |
+| Links to users, sites or products, embeds and link types from other plugins | They hold up their field. A field that only allows such types is skipped. | Replace the link with a supported type, such as URL. |
+| SMS links, on a Craft version before 5.7 or if the native field does not allow them | They hold up their field. | Update Craft, or turn on **SMS** in the settings of the native field. Then run the guide again. |
 | Hyper links with custom fields | They hold up their field, even if the custom fields are empty. | Store the data somewhere else, and replace the link with one of a link type without custom fields. |
 | Hyper links with custom attributes, such as `data-track` | They hold up their field, except in old revisions. There, the attributes are missing if someone restores the revision. | Add the attributes in your template if you need them, and remove them from the link. |
 | Links with a text but no destination, such as Hyper's Passive type | They hold up their field, except in old revisions. There, the guide shows the texts, and they are missing if someone restores the revision. | Give the link a destination, or move the text to another field and clear the link. |

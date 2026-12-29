@@ -125,9 +125,10 @@ Do not deploy the switch before the content is copied and checked everywhere. Ap
 | --- | --- | --- |
 | URL, entry, asset, category, email | The same type | Links to elements keep the site they point to. |
 | Phone | Phone (`tel`) | |
+| SMS: an `sms:` address in a Hyper URL link, or an SMS type of another plugin | SMS | Needs Craft 5.7 or later. The native field gets the SMS type if the Hyper type has the name or handle “SMS”. Otherwise you get a warning, until you turn on **SMS** in the native field. Craft writes `?body=` as `&body=`. |
 | Typed Link `custom` | URL | Only if the native field accepts the value. |
 | Hyper embed, product, custom or plugin type | URL, if it has one | Reported as a warning, which holds up the field. |
-| Anything else, such as user, site or SMS | None | Not copied. Reported as a warning, which holds up the field. |
+| Anything else, such as user or site | None | Not copied. Reported as a warning, which holds up the field. |
 
 The text, new-tab setting, URL suffix, title, ARIA label, class, ID and `rel` move along. The URL suffix, title, ARIA label, class, ID and `rel` need Craft 5.6 or later.
 
@@ -170,7 +171,7 @@ An empty native link is `null`, while Hyper returns an object. Use `{% if entry.
 | `.linkValue` | `.value` for the stored value, `.url` for the address |
 | `getLink()` with arguments | `.link`, or your own `<a>` tag if you pass a text or attributes |
 | `getHtml()`, `getData()` | No equivalent. Write the HTML yourself. |
-| Hyper link classes, such as `verbb\hyper\links\Entry` | `.type`, which is `entry`, `asset`, `category`, `email`, `tel` or `url` |
+| Hyper link classes, such as `verbb\hyper\links\Entry` | `.type`, which is `entry`, `asset`, `category`, `email`, `tel`, `sms` or `url` |
 | `hasElement()` | `.element` |
 | `isEmpty()` | `not link.url` |
 

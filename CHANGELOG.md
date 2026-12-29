@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- SMS links in Hyper fields are now copied as SMS links, on Craft 5.7 or later. Before, they held up their field. Hyper keeps them in a URL type, as an address that starts with `sms:`. If that type is named “SMS”, the native field gets the SMS type too. Otherwise, or if the field was prepared by an earlier version, turn on **SMS** in the settings of the native field and run `migrate/content` again.
+
 ### Fixed
 
 - Typed Link fields that allow all link types, the default of Typed Link Field, can now be migrated. Before, the audit refused them with “Typed Link enabled link types could not be determined”.

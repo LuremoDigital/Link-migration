@@ -80,6 +80,7 @@ final class TypedSiteLinkFixture extends \yii\base\Model
 final class ContentMigrationServiceTest extends TestCase
 {
     private mixed $previousApp;
+    private ?array $previousLinkTypes = null;
 
     protected function setUp(): void
     {
@@ -101,6 +102,20 @@ final class ContentMigrationServiceTest extends TestCase
     protected function tearDown(): void
     {
         Craft::$app = $this->previousApp;
+        if ($this->previousLinkTypes !== null) {
+            (new \ReflectionProperty(Link::class, '_types'))->setValue(null, $this->previousLinkTypes);
+        }
+    }
+
+    /**
+     * @param array<string, class-string|null> $types Link types to add, or with `null` to remove
+     */
+    private function changeLinkTypes(array $types): void
+    {
+        (new Link())->getLinkTypes();
+        $registered = new \ReflectionProperty(Link::class, '_types');
+        $this->previousLinkTypes ??= $registered->getValue();
+        $registered->setValue(null, array_filter([...$registered->getValue(), ...$types]));
     }
 
     public function testHyperUrlArrayIsNotEmpty(): void
@@ -827,13 +842,65 @@ final class ContentMigrationServiceTest extends TestCase
         self::assertSame('Hello', $conversion['payload']['label']);
     }
 
-    public function testSmsMessageDoesNotBlameCraft(): void
+    public function testSmsLinksAreReportedWhenCraftHasNoSmsType(): void
     {
+        $this->changeLinkTypes(['sms' => null]);
+
         $conversion = (new \ReflectionMethod(ContentMigrationService::class, 'convertHyperValue'))
             ->invoke(new ContentMigrationService(), ['type' => 'sms', 'linkValue' => '+31612345678']);
-
         self::assertSame('unsupported', $conversion['status']);
-        self::assertSame(['Link Migrator does not convert SMS links.'], $conversion['warnings']);
+        self::assertSame(['SMS links need Craft 5.7 or later.'], $conversion['warnings']);
+
+        $conversion = $this->convertHyperLink(['type' => 'url', 'linkValue' => 'sms:+31612345678'], new Link(['types' => ['url', 'sms']]));
+        self::assertSame('unsupported', $conversion['status']);
+        self::assertSame(['Prepared native Link field rejects the url value.'], $conversion['warnings']);
+    }
+
+    public function testConvertsSmsLinks(): void
+    {
+        if (!class_exists(\craft\fields\linktypes\Sms::class)) {
+            self::markTestSkipped('Craft has an SMS link type since 5.7.');
+        }
+
+        $field = new Link(['handle' => 'ctaNative', 'types' => ['url', 'sms'], 'showLabelField' => true]);
+        foreach ([
+            // Hyper itself keeps SMS links in its URL type. Another plugin can add a type of its own.
+            [['type' => 'verbb\\hyper\\links\\Url', 'linkValue' => 'sms:+31612345678'], 'sms:+31612345678'],
+            [['type' => 'verbb\\hyper\\links\\Url', 'linkValue' => 'SMS:+31 6 12345678'], 'SMS:+31 6 12345678'],
+            [['type' => 'acme\\links\\Sms', 'linkValue' => '+31612345678'], 'sms:+31612345678'],
+            // Craft writes the message like this itself.
+            [['type' => 'verbb\\hyper\\links\\Url', 'linkValue' => 'sms:+31612345678?body=Hi there'], 'sms:+31612345678&body=Hi%20there'],
+        ] as [$link, $value]) {
+            $conversion = $this->convertHyperLink($link + ['linkText' => 'Text us'], $field);
+            self::assertSame('ok', $conversion['status'], $value);
+            self::assertSame([], $conversion['warnings'], $value);
+            self::assertSame(['type' => 'sms', 'value' => $value, 'label' => 'Text us'], $conversion['payload']);
+            self::assertSame('sms', $conversion['summary']['type']);
+
+            $isCurrent = fn(array $stored): bool => (new \ReflectionMethod(ContentMigrationService::class, 'migratedTargetIsCurrent'))
+                ->invoke(new ContentMigrationService(), $this->elementWithNativeValue($stored), $field, $conversion['payload']);
+            self::assertTrue($isCurrent($conversion['payload']), $value);
+            self::assertFalse($isCurrent(['value' => 'sms:+31687654321'] + $conversion['payload']), $value);
+        }
+    }
+
+    public function testAnSmsLinkIsOnlyConvertedToATypeThatTheNativeFieldAllows(): void
+    {
+        if (!class_exists(\craft\fields\linktypes\Sms::class)) {
+            self::markTestSkipped('Craft has an SMS link type since 5.7.');
+        }
+
+        $link = ['type' => 'url', 'linkValue' => 'sms:+31612345678'];
+        $conversion = $this->convertHyperLink($link, new Link(['types' => ['url']]));
+        self::assertSame('unsupported', $conversion['status']);
+        self::assertStringContainsString('does not allow the sms link type. Enable it', $conversion['warnings'][0]);
+
+        // Earlier versions copied it like this, if someone turned custom schemes on.
+        $field = new Link(['types' => ['url', 'sms'], 'typeSettings' => ['url' => ['allowCustomSchemes' => true]]]);
+        self::assertSame(['type' => 'url', 'value' => 'sms:+31612345678'], $this->convertHyperLink($link, $field)['payload']);
+
+        $conversion = $this->convertHyperLink(['type' => 'url', 'linkValue' => 'sms:nobody'], new Link(['types' => ['url', 'sms']]));
+        self::assertSame(['Prepared native Link field rejects the sms value.'], $conversion['warnings']);
     }
 
     public function testValidatesUrlValuesAgainstPreparedFieldSettings(): void
@@ -1079,6 +1146,14 @@ final class ContentMigrationServiceTest extends TestCase
         };
 
         self::assertTrue($method->invoke(new ContentMigrationService(), $empty));
+    }
+
+    private function convertHyperLink(array $value, Link $targetField): array
+    {
+        $service = new ContentMigrationService();
+        $conversion = (new \ReflectionMethod($service, 'convertHyperValue'))->invoke($service, $value, 1);
+
+        return (new \ReflectionMethod($service, 'validateTargetPayload'))->invoke($service, $conversion, $targetField, 'hyper');
     }
 
     private function convertHyperUrlWithAttributes(Link $targetField): array

@@ -16,6 +16,7 @@ use craft\events\RevisionEvent;
 use craft\fields\data\LinkData;
 use craft\fields\linktypes\Email;
 use craft\fields\linktypes\Phone;
+use craft\fields\linktypes\Sms;
 use craft\fields\linktypes\Url;
 use craft\helpers\Html;
 use craft\services\Elements;
@@ -1138,14 +1139,15 @@ class ContentMigrationService extends Component
             'email' => 'email',
             'entry' => 'entry',
             'phone' => 'tel',
+            'sms' => MappingStrategyService::supportsLinkType('sms') ? 'sms' : null,
             'url' => 'url',
             default => null,
         };
 
-        if ($type === 'sms') {
+        if ($type === 'sms' && $nativeType === null) {
             return [
                 'status' => 'unsupported',
-                'warnings' => ['Link Migrator does not convert SMS links.'],
+                'warnings' => ['SMS links need Craft 5.7 or later.'],
                 'backup' => $backup,
             ];
         }
@@ -1299,6 +1301,16 @@ class ContentMigrationService extends Component
     {
         $payload = $conversion['payload'];
         $type = $payload['type'] ?? null;
+        // Source plugins keep SMS links in their URL type, but the URL type of Craft only accepts them with custom schemes on.
+        if (
+            $type === 'url' &&
+            is_string($payload['value'] ?? null) &&
+            str_starts_with(strtolower($payload['value']), 'sms:') &&
+            MappingStrategyService::supportsLinkType('sms') &&
+            !(new Url($targetField->typeSettings['url'] ?? []))->validateValue($payload['value'])
+        ) {
+            $type = $payload['type'] = $conversion['summary']['type'] = 'sms';
+        }
         if (!is_string($type) || !in_array($type, $targetField->types, true)) {
             return [
                 'status' => 'unsupported',
@@ -1307,9 +1319,9 @@ class ContentMigrationService extends Component
             ];
         }
 
-        if (in_array($type, ['email', 'tel', 'url'], true)) {
+        if (in_array($type, ['email', 'sms', 'tel', 'url'], true)) {
             // Not `Link::types()`, which is private before Craft 5.9.5.
-            $linkTypeClass = ['email' => Email::class, 'tel' => Phone::class, 'url' => Url::class][$type];
+            $linkTypeClass = ['email' => Email::class, 'sms' => Sms::class, 'tel' => Phone::class, 'url' => Url::class][$type];
             $linkType = new $linkTypeClass($targetField->typeSettings[$type] ?? []);
             $value = $payload['value'] ?? null;
             $error = null;

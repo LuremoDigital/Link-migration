@@ -176,7 +176,7 @@ $class = 'verbb\\hyper\\links\\Phone';
 PHP,
         ], []), 'replacement');
 
-        self::assertSame(array_fill(0, 2, 'entry, asset, category, email, tel, url'), $replacements);
+        self::assertSame(array_fill(0, 2, 'entry, asset, category, email, tel, sms, url'), $replacements);
     }
 
     public function testMismatchScannerPreservesTypedLinkTextHelperSemanticsInGuidance(): void
@@ -502,6 +502,15 @@ PHP,
 
         self::assertSame($settings, $resolved);
         self::assertSame(['url'], $this->extractLinkTypes($resolved));
+    }
+
+    public function testRecognizesTheUrlTypeThatHyperUsesForSmsLinks(): void
+    {
+        $url = ['type' => 'verbb\\hyper\\links\\Url', 'enabled' => true];
+
+        self::assertSame(['url', 'sms'], $this->extractLinkTypes(['linkTypes' => [$url + ['handle' => 'url'], $url + ['handle' => 'sms']]]));
+        self::assertSame(['url', 'sms'], $this->extractLinkTypes(['linkTypes' => [$url + ['handle' => 'custom-1', 'label' => 'SMS']]]));
+        self::assertSame(['url'], $this->extractLinkTypes(['linkTypes' => [$url + ['handle' => 'url', 'label' => 'URL'], ['enabled' => false, 'handle' => 'sms'] + $url]]));
     }
 
     public function testRefusesFieldsWhoseContentIsStoredInAnotherField(): void
