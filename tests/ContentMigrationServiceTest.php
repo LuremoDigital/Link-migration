@@ -6,9 +6,18 @@ namespace luremo\linkmigrator\tests;
 
 use Craft;
 use craft\base\ElementInterface;
+use craft\base\FieldInterface;
 use craft\events\ElementEvent;
 use craft\events\RevisionEvent;
+use craft\fields\Checkboxes;
+use craft\fields\Date;
+use craft\fields\Dropdown;
+use craft\fields\Lightswitch;
 use craft\fields\Link;
+use craft\fields\Number;
+use craft\fields\PlainText;
+use craft\fields\Range;
+use craft\i18n\Locale;
 use craft\services\Elements;
 use craft\services\Revisions;
 use luremo\linkmigrator\models\FieldAudit;
@@ -100,9 +109,21 @@ final class ContentMigrationServiceTest extends TestCase
         $this->previousApp = Craft::$app;
         // Craft asks for the plugin of each link type class when a Link field reads a value.
         Craft::$app = new class {
+            public string $language = 'en';
+
             public function getPlugins(): self
             {
                 return $this;
+            }
+
+            public function getI18n(): self
+            {
+                return $this;
+            }
+
+            public function translate(string $category, string $message): string
+            {
+                return $message;
             }
 
             public function getPluginHandleByClass(): ?string
@@ -479,6 +500,12 @@ final class ContentMigrationServiceTest extends TestCase
             'never copied' => [false, $native, null],
             'the native link was changed by hand' => [false, ['label' => 'By hand'] + $native, $hyper],
             'in a revision' => [true, $native, $hyper, 'hyper', true],
+            'an earlier version put a plus in it' => [true, ['value' => 'https://example.test/a+b'] + $native, ['linkValue' => 'https://example.test/a b'] + $hyper],
+            'Linkit already escaped spaces, so the plus was entered by hand' => [
+                false, ['type' => 'url', 'value' => 'https://example.test/a+b'],
+                ['type' => 'presseddigital\\linkit\\models\\Url', 'value' => 'https://example.test/a b'], 'linkit',
+            ],
+            'copied with a space in it' => [true, ['value' => 'https://example.test/a%20b'] + $native, ['linkValue' => 'https://example.test/a b'] + $hyper],
             'Craft dropped the source value' => [false, $native, $hyper, 'hyper', false, false],
             'Typed Link' => [true, $native, $typed, 'typed-link', false, false],
             'Typed Link in a revision' => [false, $native, $typed, 'typed-link', true],
@@ -818,7 +845,8 @@ final class ContentMigrationServiceTest extends TestCase
     public function testTextWithoutDestinationOnlyPassesInRevisions(string $sourceKind, array $value): void
     {
         $service = new ContentMigrationService();
-        $method = new \ReflectionMethod($service, 'textLostInRevision');
+        $method = new \ReflectionMethod($service, 'contentLostInRevision');
+        $fieldAudit = new FieldAudit(['sourceKind' => $sourceKind]);
         $element = function(bool $isRevision): ElementInterface {
             $element = $this->createStub(ElementInterface::class);
             $element->method('getIsRevision')->willReturn($isRevision);
@@ -827,9 +855,9 @@ final class ContentMigrationServiceTest extends TestCase
         $nested = $this->createStub(\craft\base\NestedElementInterface::class);
         $nested->method('getOwner')->willReturn($element(true));
 
-        self::assertNull($method->invoke($service, $value, $element(false)));
-        self::assertSame('Hello', $method->invoke($service, $value, $element(true)));
-        self::assertSame('Hello', $method->invoke($service, $value, $nested));
+        self::assertSame([], $method->invoke($service, $value, $element(false), $fieldAudit));
+        self::assertSame(['text' => 'Hello'], $method->invoke($service, $value, $element(true), $fieldAudit));
+        self::assertSame(['text' => 'Hello'], $method->invoke($service, $value, $nested, $fieldAudit));
     }
 
     public function testReadsATypedLinkThatWouldSerializeAsEmpty(): void
@@ -1015,6 +1043,124 @@ final class ContentMigrationServiceTest extends TestCase
         ] as $value) {
             self::assertTrue($isEmpty->invoke($service, $value), json_encode($value));
         }
+    }
+
+    /**
+     * What Hyper 3.4 and 2.3 store for these fields.
+     *
+     * @return array<string, array{class-string<FieldInterface>, array<string, mixed>, mixed[], mixed[]}> The field, its settings, what a link has that nobody filled in, and what it has after that
+     */
+    public static function customFieldValues(): array
+    {
+        $options = [['label' => 'A', 'value' => 'a', 'default' => true], ['label' => 'B', 'value' => 'b', 'default' => false]];
+        $number = static fn(string $value): array => ['value' => $value, 'locale' => 'en'];
+        $date = static fn(string $value): array => ['date' => $value, 'locale' => 'en', 'timezone' => 'America/Los_Angeles'];
+
+        return [
+            'switch' => [Lightswitch::class, [], ['', false, 0, null], ['1', 1, true]],
+            'switch that is on by default' => [Lightswitch::class, ['default' => true], ['1', 1, '', null], []],
+            'number' => [Number::class, [], [$number(''), '', null], [$number('0'), $number('7'), 7]],
+            'number with a default' => [Number::class, ['defaultValue' => 5], [$number('5'), ['value' => 5, 'locale' => 'en'], $number('')], [$number('7')]],
+            'slider' => [Range::class, [], ['50', 50, ''], ['51', 0]],
+            'slider with a default' => [Range::class, ['defaultValue' => 30], ['30', 30], ['50']],
+            'dropdown' => [Dropdown::class, ['options' => $options], ['base64:YQ==', 'a', '', null], ['base64:Yg==', 'b']],
+            'dropdown without a default' => [Dropdown::class, ['options' => [['label' => 'A', 'value' => 'a', 'default' => false]]], ['__blank__', ''], ['base64:YQ==']],
+            'checkboxes' => [Checkboxes::class, ['options' => $options], [['base64:YQ=='], '', []], [['base64:YQ==', 'base64:Yg=='], ['base64:Yg==']]],
+            'text' => [PlainText::class, [], ['', ' ', null], ['Note', '0']],
+            'date' => [Date::class, [], [$date(''), '', null], [$date('12/29/2026')]],
+            'field that is gone' => [
+                PlainText::class, ['uid' => 'gone'], ['', false, 0, $number(''), $date('')],
+                ['Note', '1', [7], $number('7'), $number('0'), ['value' => 0, 'locale' => 'en'], '0'],
+            ],
+        ];
+    }
+
+    #[DataProvider('customFieldValues')]
+    public function testOnlyFilledInCustomFieldsMakeALinkWithoutADestinationMatter(string $class, array $settings, array $untouched, array $filledIn): void
+    {
+        // Craft reads localized numbers and dates with these.
+        Craft::$app = new class {
+            public string $language = 'en';
+
+            public function __call(string $name, array $arguments): mixed
+            {
+                return match ($name) {
+                    'getFormattingLocale', 'getLocale', 'getLocaleById' => new Locale('en'),
+                    'getVendorPath' => dirname(__DIR__) . '/vendor',
+                    'getTimeZone' => 'UTC',
+                    default => $this,
+                };
+            }
+        };
+        $service = $this->serviceWithCustomField(new $class($settings));
+        $fieldAudit = $this->auditWithCustomField();
+        $isEmpty = new \ReflectionMethod(ContentMigrationService::class, 'isEmptyHyperValue');
+
+        foreach (['place-uid', 'note'] as $key) {
+            foreach ([['linkTypeHandle' => 'url', 'linkValue' => []], ['type' => 'verbb\\hyper\\links\\Url', 'handle' => 'url']] as $link) {
+                foreach ($untouched as $value) {
+                    self::assertTrue($isEmpty->invoke($service, [...$link, 'fields' => [$key => $value]], $fieldAudit), json_encode($value));
+                }
+                foreach ($filledIn as $value) {
+                    self::assertFalse($isEmpty->invoke($service, [...$link, 'fields' => [$key => $value]], $fieldAudit), json_encode($value));
+                }
+            }
+        }
+    }
+
+    public function testAnotherLinkTypeCannotSupplyTheDefaultForALegacyHandle(): void
+    {
+        $service = $this->serviceWithCustomField(new Lightswitch(['default' => true]));
+        $audit = $this->auditWithCustomField();
+        $link = ['type' => 'verbb\\hyper\\links\\Entry', 'handle' => 'entry', 'fields' => ['note' => '1']];
+
+        self::assertFalse((new \ReflectionMethod($service, 'isEmptyHyperValue'))->invoke($service, $link, $audit));
+    }
+
+    public function testFilledInCustomFieldsWithoutADestinationHoldUpTheirFieldExceptInRevisions(): void
+    {
+        $service = $this->serviceWithCustomField(new PlainText(['handle' => 'original']));
+        $fieldAudit = $this->auditWithCustomField();
+        $link = ['linkTypeHandle' => 'url', 'fields' => ['place-uid' => 'Note', 'removed-uid' => '', 'gone' => 'x']];
+        $convert = fn(array $value): array => (new \ReflectionMethod(ContentMigrationService::class, 'convertSourceValue'))->invoke($service, $fieldAudit, $value, 1);
+
+        self::assertSame('unsupported', $convert($link)['status']);
+        self::assertSame([ContentMigrationService::FIELDS_NO_DESTINATION_WARNING], $convert($link)['warnings']);
+        self::assertSame(
+            [ContentMigrationService::NO_DESTINATION_WARNING, ContentMigrationService::FIELDS_NO_DESTINATION_WARNING],
+            $convert($link + ['linkText' => 'Hello'])['warnings'],
+        );
+        self::assertSame([ContentMigrationService::CUSTOM_FIELDS_WARNING], $convert($link + ['linkValue' => 'https://example.test'])['warnings']);
+
+        $lost = fn(bool $isRevision): array => (new \ReflectionMethod(ContentMigrationService::class, 'contentLostInRevision'))
+            ->invoke($service, $link, $this->elementWithNativeValue(null, $isRevision), $fieldAudit);
+        self::assertSame([], $lost(false));
+        self::assertSame(['customFields' => ['note', 'gone']], $lost(true));
+    }
+
+    private function serviceWithCustomField(FieldInterface $field): ContentMigrationService
+    {
+        return new class($field) extends ContentMigrationService {
+            public function __construct(private readonly FieldInterface $field)
+            {
+                parent::__construct();
+            }
+
+            protected function findFieldByUid(string $uid): ?FieldInterface
+            {
+                return $this->field->uid === 'gone' ? null : $this->field;
+            }
+        };
+    }
+
+    private function auditWithCustomField(): FieldAudit
+    {
+        return new FieldAudit(['sourceKind' => 'hyper', 'rawSettings' => ['linkTypes' => [
+            ['handle' => 'url', 'layoutConfig' => ['tabs' => [['elements' => [
+                ['uid' => 'native-uid', 'type' => 'verbb\\hyper\\fieldlayoutelements\\LinkField'],
+                ['uid' => 'place-uid', 'handle' => 'note', 'fieldUid' => 'field-uid'],
+            ]]]]],
+        ]]]);
     }
 
     public function testTextWithADestinationIsConverted(): void
@@ -1403,13 +1549,52 @@ final class ContentMigrationServiceTest extends TestCase
         ];
     }
 
-    public function testCraftDoesNotPutAPlusInALinkitPhoneNumber(): void
+    /**
+     * @return array<string, array{string, string, string, string[]}>
+     */
+    public static function valuesWithSpaces(): array
     {
-        $value = $this->copyLinkitLink(['type' => 'presseddigital\\linkit\\models\\Phone', 'value' => '+31 6 1234'], [])['payload']['value'];
-
-        self::assertContains($value, ['tel:+31 6 1234', 'tel:+31-6-1234']);
+        return [
+            'URL' => ['url', 'https://example.test/a b?c=d e', 'url', ['https://example.test/a%20b?c=d%20e']],
+            'URL with a real plus' => ['url', 'https://example.test/a+b c%20d', 'url', ['https://example.test/a+b%20c%20d']],
+            'spaces around it' => ['url', " https://example.test/a b \n", 'url', ['https://example.test/a%20b']],
+            'path' => ['url', '/a b', 'url', ['/a%20b']],
+            'mailto' => ['email', 'mailto:jo@example.test?subject=Hello there', 'email', ['mailto:jo@example.test?subject=Hello%20there']],
+            'email' => ['email', ' jo+news@example.test ', 'email', ['mailto:jo+news@example.test']],
+            // It depends on the Craft version which of the two it stores.
+            'phone' => ['phone', '+31 6 1234', 'tel', ['tel:+31 6 1234', 'tel:+31-6-1234']],
+        ];
     }
 
+    #[DataProvider('valuesWithSpaces')]
+    public function testCraftDoesNotPutAPlusInPlaceOfASpace(string $type, string $value, string $nativeType, array $expected): void
+    {
+        $service = new ContentMigrationService();
+        $values = [
+            'hyper' => ['type' => $type, 'linkValue' => $value],
+            'typed-link' => ['type' => $type === 'phone' ? 'tel' : $type, 'linkedUrl' => $value],
+            'linkit' => ['type' => 'presseddigital\\linkit\\models\\' . ucfirst($type), 'value' => $value],
+        ];
+        $target = $this->nativeField(['types' => ['url', 'email', 'tel'], 'typeSettings' => ['url' => ['allowRootRelativeUrls' => true]]]);
+
+        foreach ($values as $sourceKind => $source) {
+            $conversion = (new \ReflectionMethod($service, 'convertSourceValue'))->invoke($service, new FieldAudit(['sourceKind' => $sourceKind]), $source, 1);
+            $conversion = (new \ReflectionMethod($service, 'validateTargetPayload'))->invoke($service, $conversion, $target, $sourceKind);
+
+            self::assertSame('ok', $conversion['status'], $sourceKind);
+            self::assertSame($nativeType, $conversion['payload']['type']);
+            self::assertContains($conversion['payload']['value'], $expected, $sourceKind);
+            self::assertSame($conversion['payload']['value'], $conversion['summary']['value']);
+
+            // Reading the native field back does not change it again, and a copy with a `+` is copied once more.
+            $isCurrent = fn(string $stored): bool => (new \ReflectionMethod($service, 'migratedTargetIsCurrent'))
+                ->invoke($service, $this->elementWithNativeValue(['type' => $nativeType, 'value' => $stored]), $target, $conversion['payload']);
+            self::assertTrue($isCurrent($target->normalizeValue($conversion['payload'], null)->serialize()['value']));
+            if (str_contains($conversion['payload']['value'], '%20')) {
+                self::assertFalse($isCurrent(str_replace('%20', '+', $conversion['payload']['value'])));
+            }
+        }
+    }
     #[DataProvider('linkitElementTypes')]
     public function testLinkitElementLinksPointToTheSiteOfTheirEntry(string $type): void
     {

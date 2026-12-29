@@ -50,6 +50,7 @@ final class AgentPromptServiceTest extends TestCase
             'product' => [ContentMigrationService::PRODUCT_AS_URL_WARNING, $type],
             'SMS' => [ContentMigrationService::SMS_WARNING, $type],
             'custom fields' => [ContentMigrationService::CUSTOM_FIELDS_WARNING, 'The Hyper link has something in its custom fields'],
+            'custom fields without a destination' => [ContentMigrationService::FIELDS_NO_DESTINATION_WARNING, 'The Hyper link has something in its custom fields'],
             'attributes' => [
                 sprintf(ContentMigrationService::ATTRIBUTES_WARNING, "data-x\n" . self::INJECTION . ' native Link field'),
                 'The Hyper link has custom attributes, or classes, that a native link cannot hold',
@@ -120,6 +121,16 @@ final class AgentPromptServiceTest extends TestCase
             'types' => [sprintf(MappingStrategyService::TYPE_REASON, 'Hyper', 'embed'), 'It allows link types that Craft\'s Link field does not have'],
             'something else' => ['A new reason.', 'See the reason in the list of fields above'],
         ];
+    }
+
+    public function testAsksToCheckTheSourcesOfAPreparedField(): void
+    {
+        $plan = $this->plan('cta', FieldPlan::STEP_CONTENT);
+        $plan->field->mapping->warnings = [sprintf(MappingStrategyService::PREPARED_SOURCES_WARNING, 'Hyper', 'entry'), 'Something else'];
+        $advice = 'ask the person which sources editors may choose from';
+
+        self::assertSame(1, substr_count($this->render([$plan]), $advice));
+        self::assertStringNotContainsString($advice, $this->render([$this->plan('cta', FieldPlan::STEP_CONTENT)]));
     }
 
     public function testDoesNotAdviseToChangeFieldsWhereThatIsNotPossible(): void

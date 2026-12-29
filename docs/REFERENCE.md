@@ -136,6 +136,14 @@ The text, new-tab setting, URL suffix, title, ARIA label, class, ID and `rel` mo
 
 If the native field cannot store the text or another setting of a link, for example because **Show the Label field** or **Target** is off, you get a warning that names the setting. Turn it on in the native field and run `content` again.
 
+### Limits on what can be chosen
+
+Limits on which sections, volumes, category groups or product types can be chosen are kept. If a Hyper field has several link types for the same kind of element, the native field allows the sources of all of them together. Sources that do not exist anymore are left out, with a warning. If none are left, the field is refused: choose them again in the field settings first. If the native field is already there, you get a warning instead, and the native field keeps its own settings.
+
+`prepare-fields` sets the limits when it makes the native field, and does not change them later.
+
+Hyper can also limit the choice with a condition, such as only entries by a certain author. Craft links have no such setting. The audit reports it, and editors can choose more in the native field.
+
 ### Hyper custom attributes
 
 `title`, `aria-label`, `class`, `id`, `rel`, `target` (only `_blank`) and `download` move to the matching setting of the native link. For `download`, first enable **Download** under **Advanced Fields** in the settings of the native field. This needs Craft 5.7 or later.
@@ -146,11 +154,15 @@ Other attributes, and values that Craft would change, such as the class `md:flex
 
 Custom fields of a Hyper link have no place in a native link. If at least one of them has a value, the link is copied with a warning, which holds up the field. A switch that is off or a number `0` counts as a value, because an editor can have chosen it. Empty custom fields give no warning.
 
+A link without a destination is not copied. If something is filled in in its custom fields, it gives a warning and holds up the field until you empty them or remove the link. Here, a switch that is off and a field that still has its default do not count, because Hyper stores those for every link that was added and left empty, or cleared. A default that an editor chose on purpose looks the same, so it is not reported either. In old revisions such a link does not hold up the field: the report lists the custom fields under `revisionLosses`.
+
 ### Links that need a closer look
 
 - **Deleted elements:** the link is copied with its text and has no URL, just like the source link. The report counts these under `deadLinks`. `.label` still returns the text, so check `.url` before you show the link.
 - **Cleared links:** a Hyper or Linkit link that was cleared after it was copied is cleared in the native field too. For Typed Link you get a warning, which holds up the field until you clear the native field yourself. A native link that you filled in by hand, next to an empty source field, stays as it is. The same goes for a native link whose Hyper or Linkit value was dropped by Craft, because the entry was saved while the source field was not in its layout.
-- **No destination:** a link with only a text, such as Hyper's Passive type, is not copied, because Craft stores nothing without a destination. It gives a warning and holds up `finalize` until you give it a destination or clear it. In old revisions it does not hold it up: the report lists the texts under `revisionTexts`. A link without a text and a destination counts as empty and gives no warning, even if it has a title, an ARIA label or custom fields.
+- **No destination:** a link with only a text, such as Hyper's Passive type, is not copied, because Craft stores nothing without a destination. It gives a warning and holds up `finalize` until you give it a destination or clear it. In old revisions it does not hold it up: the report lists the texts under `revisionTexts`. A link without a text and a destination counts as empty and gives no warning, even if it has a title or an ARIA label. For custom fields, see [Hyper custom fields](#hyper-custom-fields).
+- **Spaces:** a space in a URL or `mailto:` address becomes `%20`, because Craft would make it a `+`. For the same reason, a space in a phone number becomes a `-` in Craft versions that would do that there. Spaces around a value are left out. A `+` of your own stays.
+- **Phone numbers:** a number with a `.` or `/` is not accepted by Craft and holds up the field.
 
 ### Typed Link Field
 
@@ -160,7 +172,6 @@ Custom fields of a Hyper link have no place in a native link. If at least one of
 - The default text of the field becomes the label of links without a text of their own.
 - Custom query strings become the URL suffix, with a `?` in front if it was missing.
 - Automatic `noopener noreferrer` moves to `rel` for links that open in a new tab.
-- Limits on which sections, volumes, category groups or product types can be chosen are kept. If none of the chosen ones exist anymore, the field is refused. Choose them again in the field settings first.
 - `custom` links may use relative URLs, anchors and custom schemes only if the source field had validation turned off for that type and your Craft version has the setting.
 - The settings that make a custom text required or limit its length have no native equivalent. The audit reports them.
 - If a field also allows a type without a native equivalent, such as `site`, `user` or a type of another plugin, the audit reports it and the native field does not get that type. Links of such a type hold up the field. A field that allows no other types is refused.
@@ -172,9 +183,7 @@ Custom fields of a Hyper link have no place in a native link. If at least one of
 - Links that open in a new tab get `noopener noreferrer` as `rel`, as in Linkit. This needs Craft 5.6 or later.
 - A URL link that starts with an alias, such as `@web/about`, is not copied, because Craft does not resolve aliases in links. It holds up the field until you replace the alias with a full address or a path.
 - The native field allows paths, anchors (`#`) and `mailto:` addresses in URL links if the Linkit field did. For `mailto:`, Craft only has **Allow custom URL schemes**, which also allows others, such as `tel:`. It needs Craft 5.7 or later. In older versions such links hold up the field.
-- A space in a URL becomes `%20`, because Craft would make it a `+`. For the same reason, a space in a phone number becomes a `-` in Craft versions that would do that there. A phone number with a `.` or `/` is not accepted by Craft and holds up the field.
 - Without a text of its own, a Linkit link to an asset shows the filename, and a URL link the whole address. A native link shows the title of the asset, and the address without `https://`.
-- Limits on which sections, volumes, category groups or product types can be chosen are kept, as for Typed Link Field.
 - Custom dropdown labels, placeholders and selection labels have no native equivalent. The audit reports them.
 - If a field also allows links to users or a type from another plugin, the audit reports it and the native field does not get that type. Links of such a type hold up the field. A field that allows no other types is refused.
 
