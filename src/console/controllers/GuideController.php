@@ -11,6 +11,7 @@ use luremo\linkmigrator\models\AuditResult;
 use luremo\linkmigrator\models\ContentMigrationResult;
 use luremo\linkmigrator\models\FieldAudit;
 use luremo\linkmigrator\models\FieldPlan;
+use luremo\linkmigrator\services\ContentMigrationService;
 use yii\console\ExitCode;
 
 /**
@@ -227,9 +228,8 @@ class GuideController extends Controller
         }
 
         $this->warning(trim("$summary These still need your attention:"));
-        $this->showProblems($result);
+        $this->problems = $this->showProblems($result);
         $this->hasManualWork = true;
-        $this->problems = $this->problems($result);
         $this->reports['content'] = $this->relativePath($report->jsonPath);
         $this->line("Full report: {$report->reportPath}");
 
@@ -305,14 +305,23 @@ class GuideController extends Controller
             array_values(array_unique($handles)),
             $audit->linkitHandles(array_map(static fn(FieldPlan $plan) => $plan->field, $plans)),
         ) as $item) {
-            $changes[$this->relativePath($item['file']) . ':' . $item['line']][$item['snippet']][] = "`{$item['pattern']}` becomes {$item['replacement']}";
+            $place = $this->relativePath($item['file']) . ':' . $item['line'];
+            $note = "`{$item['pattern']}` becomes {$item['replacement']}";
+            $changes[$place][$item['snippet']][] = $note;
+            // Direct Linkit output includes the actual Twig expression in both parts of the note.
+            $this->templateChanges[$place][] = str_starts_with($item['pattern'], '{{')
+                ? 'Replace direct Linkit output with the native link renderer and handle empty links.'
+                : $note;
         }
 
         $renamed = $this->renamedPlans($plans);
         foreach ($renamed as $plan) {
             foreach ($audit->findHandleReferences($plan->field->templateHandles()) as $handle => $references) {
                 foreach ($references as $item) {
-                    $changes[$this->relativePath($item['file']) . ':' . $item['line']][$item['snippet']][] = "`$handle` becomes `{$plan->targetHandle}`";
+                    $place = $this->relativePath($item['file']) . ':' . $item['line'];
+                    $note = "`$handle` becomes `{$plan->targetHandle}`";
+                    $changes[$place][$item['snippet']][] = $note;
+                    $this->templateChanges[$place][] = $note;
                 }
             }
         }
@@ -340,7 +349,6 @@ class GuideController extends Controller
         $this->line('These lines use something that a native link does not have:');
         ksort($changes, SORT_NATURAL);
         $this->hasManualWork = true;
-        $this->templateChanges = array_map(static fn(array $snippets) => array_unique(array_merge(...array_values($snippets))), $changes);
         foreach ($changes as $place => $snippets) {
             foreach ($snippets as $snippet => $notes) {
                 $this->stdout("\n  $place\n", Console::FG_CYAN);
@@ -575,10 +583,12 @@ class GuideController extends Controller
         return $problems;
     }
 
-    private function showProblems(ContentMigrationResult $result): void
+    private function showProblems(ContentMigrationResult $result): array
     {
         $this->isBlockedByRevision = false;
-        foreach ($this->problems($result) as $message => $items) {
+        $this->revisionIds = [];
+        $problems = $this->problems($result);
+        foreach ($problems as $message => $items) {
             $this->stdout("\n  $message", Console::FG_YELLOW);
             $this->line(' (' . $this->count(count($items), 'place') . ')');
 
@@ -594,6 +604,13 @@ class GuideController extends Controller
                 if ($this->rootElement($element)->getIsRevision()) {
                     $revisions[] = $this->describe($element);
                     $this->revisionIds[] = (int)$item['elementId'];
+                    // A failed save or an unknown warning is never evidence that history must be removed.
+                    if (array_intersect($item['warnings'] ?? [], [
+                        ContentMigrationService::ALIAS_WARNING,
+                        ContentMigrationService::CUSTOM_FIELDS_WARNING,
+                    ]) !== []) {
+                        $this->isBlockedByRevision = true;
+                    }
                 } else {
                     $current[] = $this->describe($element);
                 }
@@ -606,14 +623,13 @@ class GuideController extends Controller
             if (count($items) > self::EXAMPLE_LIMIT) {
                 $this->line(sprintf('    and %d more, see the report', count($items) - self::EXAMPLE_LIMIT));
             }
-            // A problem with the native field goes away for revisions too when the field is changed.
-            $this->isBlockedByRevision = $this->isBlockedByRevision || ($revisions !== [] && !str_contains($message, 'native Link field'));
         }
 
         if ($this->isBlockedByRevision) {
-            $this->line("\n  A revision cannot be edited. If you do not need the old revisions, back up the database and remove them all with `php craft utils/prune-revisions --max-revisions=0`.");
+            $this->line("\n  A revision cannot be edited. Fix errors and retry first. If an alias or custom field still blocks migration and you can discard all old revisions, back up the database before running `php craft utils/prune-revisions --max-revisions=0`.");
         }
         $this->line('');
+        return $problems;
     }
 
     private function showDeadLinks(ContentMigrationResult $result): void
