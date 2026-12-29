@@ -418,8 +418,9 @@ class AuditService extends Component
                     $multi,
                     $fieldLayouts,
                     $sourceKind,
-                    $sourceKind !== 'hyper' ? $this->availableTypedLinkSources() : [],
+                    $this->availableSources(),
                     $this->nativeLinkCapabilities(),
+                    LinkMigrator::$plugin->getPlan()->nativeField($audit, LinkMigrator::$plugin->getState()->getFieldMapping($audit->uid)) !== null,
                 );
             if (!$sourcePluginAvailable) {
                 $audit->mapping->status = MappingDecision::STATUS_UNSUPPORTED;
@@ -664,7 +665,7 @@ class AuditService extends Component
         ];
     }
 
-    private function availableTypedLinkSources(): array
+    private function availableSources(): array
     {
         $types = [
             'asset' => \craft\elements\Asset::class,

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace luremo\linkmigrator\tests;
 
+use craft\fields\linktypes\Entry;
 use luremo\linkmigrator\models\MappingDecision;
 use luremo\linkmigrator\services\MappingStrategyService;
 use PHPUnit\Framework\TestCase;
@@ -156,19 +157,85 @@ final class MappingStrategyServiceTest extends TestCase
         self::assertSame(MappingDecision::STATUS_UNSUPPORTED, $decide(['productType:removed'])->status);
     }
 
-    public function testReportsHyperProductSourceRestrictions(): void
+    public function testKeepsHyperSourceRestrictions(): void
     {
-        $decide = fn(array $linkType): MappingDecision => $this->service()->decide(
-            ['linkTypes' => [$linkType + ['type' => 'verbb\\hyper\\links\\Product']]],
-            ['product'],
+        $entry = ['type' => 'verbb\\hyper\\links\\Entry', 'enabled' => true];
+        $sources = fn(array ...$linkTypes): mixed => $this->decideHyper($linkTypes)->typeSettings['entry']['sources'] ?? '*';
+
+        self::assertSame(['section:news'], $sources(['sources' => ['section:news']] + $entry));
+        // Several link types become one, which allows what any of them did.
+        self::assertSame(['section:news', 'singles'], $sources(['sources' => ['section:news']] + $entry, ['sources' => ['singles']] + $entry));
+        self::assertSame(['section:news'], $sources(['sources' => ['section:news']] + $entry, ['enabled' => false, 'sources' => '*'] + $entry));
+        foreach (['*', ['*'], null] as $all) {
+            self::assertSame('*', $sources(['sources' => ['section:news']] + $entry, ['sources' => $all] + $entry));
+        }
+        self::assertSame('*', $sources(['sources' => ['section:news']] + $entry, $entry));
+
+        $decision = $this->decideHyper([
+            ['sources' => ['volume:images']] + ['type' => 'verbb\\hyper\\links\\Asset'],
+            ['sources' => ['group:topics']] + ['type' => 'verbb\\hyper\\links\\Category'],
+            ['sources' => ['productType:mugs']] + ['type' => 'verbb\\hyper\\links\\Product'],
+        ]);
+        self::assertSame(MappingDecision::STATUS_SUPPORTED, $decision->status);
+        self::assertSame([
+            'asset' => ['sources' => ['volume:images']],
+            'category' => ['sources' => ['group:topics']],
+            'product' => ['sources' => ['productType:mugs']],
+        ], $decision->typeSettings);
+    }
+
+    public function testHyperSourceRestrictionsDoNotShowMoreEntriesThanBefore(): void
+    {
+        $settings = $this->decideHyper([['type' => 'verbb\\hyper\\links\\Entry', 'sources' => ['section:news']]])->typeSettings['entry'];
+        $entryLinks = new Entry($settings);
+
+        self::assertSame(['section:news'], $entryLinks->sources);
+        if (property_exists($entryLinks, 'showUnpermittedSections')) {
+            self::assertFalse($entryLinks->showUnpermittedSections);
+            self::assertFalse($entryLinks->showUnpermittedEntries);
+        }
+    }
+
+    public function testNarrowsOrRefusesHyperSourcesThatNoLongerExist(): void
+    {
+        $decide = fn(mixed $sources, bool $isPrepared = false): MappingDecision => $this->decideHyper([
+            ['type' => 'verbb\\hyper\\links\\Url'],
+            ['type' => 'verbb\\hyper\\links\\Entry', 'sources' => $sources],
+        ], $isPrepared);
+
+        $decision = $decide(['section:news', 'section:removed']);
+        self::assertSame(MappingDecision::STATUS_PARTIAL, $decision->status);
+        self::assertSame(['section:news'], $decision->typeSettings['entry']['sources']);
+        self::assertStringContainsString('narrowed', $decision->warnings[0]);
+
+        foreach ([['section:removed'], ['-1'], [], ''] as $sources) {
+            $decision = $decide($sources);
+            self::assertSame(MappingDecision::STATUS_UNSUPPORTED, $decision->status);
+            self::assertSame([sprintf(MappingStrategyService::SOURCES_REASON, 'Hyper', 'entry')], $decision->unsupportedReasons);
+        }
+
+        // The native field is already there, so refusing would only leave its links behind.
+        $decision = $decide(['section:removed'], true);
+        self::assertSame(MappingDecision::STATUS_PARTIAL, $decision->status);
+        self::assertSame([sprintf(MappingStrategyService::PREPARED_SOURCES_WARNING, 'Hyper', 'entry')], $decision->warnings);
+    }
+
+    private function decideHyper(array $linkTypes, bool $isPrepared = false): MappingDecision
+    {
+        return $this->service()->decide(
+            ['linkTypes' => $linkTypes],
+            array_map(static fn(array $linkType) => strtolower(substr((string)strrchr($linkType['type'], '\\'), 1)), $linkTypes),
             false,
             [],
+            availableSources: [
+                'asset' => ['*', 'volume:images'],
+                'category' => ['*', 'group:topics'],
+                'entry' => ['*', 'singles', 'section:news'],
+                'product' => ['*', 'productType:mugs'],
+            ],
             capabilities: ['product' => true],
+            isPrepared: $isPrepared,
         );
-
-        self::assertStringContainsString('limits which products', $decide(['sources' => ['productType:mugs']])->warnings[0]);
-        self::assertSame([], $decide(['sources' => '*'])->warnings);
-        self::assertSame([], $decide([])->warnings);
     }
 
     public function testCustomFieldLayoutsRequireBackupAndPartialReview(): void

@@ -105,6 +105,16 @@ final class AgentPromptServiceTest extends TestCase
         ];
     }
 
+    public function testAsksToCheckTheSourcesOfAPreparedField(): void
+    {
+        $plan = $this->plan('cta', FieldPlan::STEP_CONTENT);
+        $plan->field->mapping->warnings = [sprintf(MappingStrategyService::PREPARED_SOURCES_WARNING, 'Hyper', 'entry'), 'Something else'];
+        $advice = 'ask the person which sources editors may choose from';
+
+        self::assertSame(1, substr_count($this->render([$plan]), $advice));
+        self::assertStringNotContainsString($advice, $this->render([$this->plan('cta', FieldPlan::STEP_CONTENT)]));
+    }
+
     public function testDoesNotAdviseToChangeFieldsWhereThatIsNotPossible(): void
     {
         $arguments = [

@@ -77,6 +77,11 @@ class AgentPromptService extends Component
         MappingStrategyService::TYPE_REASON => 'It allows link types that Craft\'s Link field does not have. If that is all it allows, turn on a type that is supported, such as URL, and replace its links with links of that type.',
     ];
 
+    /** What to check in a native field, by the warning about its settings. */
+    private const SETTING_TASKS = [
+        MappingStrategyService::PREPARED_SOURCES_WARNING => 'The source field only allows sections, volumes, groups or product types that do not exist anymore. The native field keeps the sources that it has now. Look at which elements the links point to, and ask the person which sources editors may choose from. Then set those in the native field.',
+    ];
+
     /**
      * @param FieldPlan[] $plans
      * @param array<string, array<string, array>> $problems The elements for each cause, with `field: message` as the key
@@ -174,6 +179,13 @@ class AgentPromptService extends Component
                     default => $this->oneLine($plan->description()),
                 },
             );
+            foreach ($plan->field->mapping->warnings as $warning) {
+                foreach (self::SETTING_TASKS as $template => $advice) {
+                    if ($this->isMessage($warning, $template)) {
+                        $lines[] = "  - $advice " . $this->fieldAdvice($canChangeFields);
+                    }
+                }
+            }
         }
 
         $number = 0;

@@ -6,7 +6,7 @@
 
 - When something needs manual work, the guide now writes a prompt for a coding agent, such as Claude Code or Cursor, and shows the line to paste. The prompt is `storage/runtime/link-migrator/agent-prompt.md`. It has only the tasks that apply to your site: links that hold up their field, template lines, fields that are skipped, and errors. It has no content from your site, and it tells the agent to leave the switch-over to you.
 - Link Migrator now also migrates [Linkit](https://plugins.craftcms.com/linkit) fields. URL, email, phone, entry, asset and category links move to the same native type, and Twitter, Facebook, Instagram and LinkedIn links become URL links. Links to users, and links that start with an alias such as `@web`, hold up their field. The template scan finds what Linkit links have and native links do not, including `{{ entry.ctaLink|raw }}`, which prints a whole `<a>` tag in Linkit.
-- Links to Commerce products are now copied as product links, on Commerce 5.1 or later, for Hyper, Typed Link and Linkit. They keep the site they point to, and a link to a deleted product is copied like any other dead link. Before, they held up their field. Which product types can be chosen in a Typed Link or Linkit field is kept. A Hyper field that limits this gives a warning, because the native field does not take it over. If the field was prepared by an earlier version, turn on **Product** in the settings of the native field and run `migrate/content` again.
+- Links to Commerce products are now copied as product links, on Commerce 5.1 or later, for Hyper, Typed Link and Linkit. They keep the site they point to, and a link to a deleted product is copied like any other dead link. Before, they held up their field. Which product types can be chosen is kept. If the field was prepared by an earlier version, turn on **Product** in the settings of the native field and run `migrate/content` again.
 - SMS links in Hyper fields are now copied as SMS links, on Craft 5.7 or later. Before, they held up their field. Hyper keeps them in a URL type, as an address that starts with `sms:`. If that type is named “SMS”, the native field gets the SMS type too. Otherwise, or if the field was prepared by an earlier version, turn on **SMS** in the settings of the native field and run `migrate/content` again.
 
 ### Changed
@@ -15,6 +15,8 @@
 
 ### Fixed
 
+- Limits on which sections, volumes or category groups can be chosen in a Hyper field are now kept. Before, the native field allowed all of them, without a warning. A native field that an earlier version prepared does not change: set the limit yourself in its settings, for example under **Entry Sources**. If the limit only names sources that do not exist anymore, the audit now refuses the field, as it does for other source plugins.
+- A field that already has a native field is no longer refused when all sources it allows are gone. Before, a Typed Link or Linkit field could get stuck halfway through its migration. It now gives a warning, and the native field keeps its own settings.
 - The template scan now also finds `.newWindow` of Hyper links.
 - Hyper links whose custom fields are all empty no longer hold up their field. A switch that is off or a number `0` still counts as filled, because an editor can have chosen it.
 - Typed Link fields that allow all link types, the default of Typed Link Field, can now be migrated. Before, the audit refused them with “Typed Link enabled link types could not be determined”.

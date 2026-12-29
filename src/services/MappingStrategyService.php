@@ -4,6 +4,7 @@ namespace luremo\linkmigrator\services;
 
 use craft\base\Component;
 use craft\fields\Link;
+use craft\fields\linktypes\Entry;
 use craft\fields\linktypes\Sms;
 use luremo\linkmigrator\models\FieldAudit;
 use luremo\linkmigrator\models\MappingDecision;
@@ -13,6 +14,7 @@ class MappingStrategyService extends Component
     public const MULTIPLE_REASON = '%s field allows multiple links; Craft native Link is single-value.';
     public const TYPE_REASON = 'Custom or unsupported %s link type "%s" requires manual review.';
     public const SOURCES_REASON = '%s %s source restrictions no longer exist in this Craft installation; refusing to broaden access.';
+    public const PREPARED_SOURCES_WARNING = '%s %s source restrictions no longer exist in this Craft installation. The native field was already added and keeps its own settings, so check which sources it allows.';
     public const NO_TYPES_REASON = '%s field has no enabled link types.';
 
     private const TYPE_MAP = [
@@ -26,6 +28,9 @@ class MappingStrategyService extends Component
     ];
     /** Linkit types that hold a full URL. */
     public const LINKIT_SOCIAL_TYPES = ['twitter', 'facebook', 'instagram', 'linkedin'];
+
+    /** Native types that can limit which elements can be chosen. */
+    private const SOURCE_TYPES = ['asset', 'category', 'entry', 'product'];
 
     /** Native types that not every installation has, with the class that has to provide them. */
     private const OPTIONAL_TYPE_CLASSES = [
@@ -63,6 +68,9 @@ class MappingStrategyService extends Component
             : $class;
     }
 
+    /**
+     * @param bool $isPrepared Whether the native field already exists. It keeps its own settings then.
+     */
     public function decide(
         array $settings,
         array $linkTypes,
@@ -70,7 +78,8 @@ class MappingStrategyService extends Component
         array $fieldLayouts,
         string $sourceKind = 'hyper',
         array $availableSources = [],
-        array $capabilities = []
+        array $capabilities = [],
+        bool $isPrepared = false,
     ): MappingDecision
     {
         $decision = new MappingDecision();
@@ -141,6 +150,8 @@ class MappingStrategyService extends Component
             $decision->unsupportedReasons = [];
         }
 
+        $typeReasons = $decision->unsupportedReasons;
+
         if (!empty($fieldLayouts)) {
             $decision->warnings[] = 'Custom field layouts on Hyper link types are not migrated to native Link.';
             $decision->lossyAttributes[] = 'customFields';
@@ -152,22 +163,11 @@ class MappingStrategyService extends Component
         }
 
         if ($sourceKind === 'typed-link') {
-            $this->mapTypedLinkSettings($decision, $settings, $availableSources, $capabilities);
+            $this->mapTypedLinkSettings($decision, $settings, $availableSources, $capabilities, $isPrepared);
         } elseif ($sourceKind === 'linkit') {
-            $this->mapLinkitSettings($decision, $settings, $availableSources, $capabilities);
+            $this->mapLinkitSettings($decision, $settings, $availableSources, $capabilities, $isPrepared);
         } else {
-            foreach ((array)($settings['linkTypes'] ?? []) as $linkType) {
-                if (
-                    in_array('product', $decision->craftLinkTypes, true) &&
-                    is_array($linkType) &&
-                    ($linkType['type'] ?? null) === 'verbb\\hyper\\links\\Product' &&
-                    ($linkType['enabled'] ?? true) &&
-                    !in_array($linkType['sources'] ?? '*', ['*', ['*']], true)
-                ) {
-                    $decision->warnings[] = 'A Hyper product link type limits which products can be chosen. The native field does not take that over: set it again under Product Sources in its settings.';
-                    break;
-                }
-            }
+            $this->mapHyperSources($decision, $settings, $availableSources, $isPrepared);
             $decision->showLabelField = true;
             $decision->advancedFields = ['label', 'target', 'urlSuffix', 'title', 'class', 'id', 'rel', 'ariaLabel'];
             if (!($capabilities['advancedFields'] ?? true)) {
@@ -182,7 +182,7 @@ class MappingStrategyService extends Component
         }
 
         if ($decision->unsupportedReasons !== []) {
-            $decision->status = $sourceKind !== 'hyper' || $decision->craftLinkTypes === []
+            $decision->status = $decision->craftLinkTypes === [] || $decision->unsupportedReasons !== $typeReasons
                 ? MappingDecision::STATUS_UNSUPPORTED
                 : MappingDecision::STATUS_PARTIAL;
         } elseif ($decision->warnings !== []) {
@@ -194,11 +194,42 @@ class MappingStrategyService extends Component
         return $decision;
     }
 
+    /**
+     * A Hyper field can have several link types for the same native type, each with its own sources.
+     */
+    private function mapHyperSources(MappingDecision $decision, array $settings, array $availableSources, bool $isPrepared): void
+    {
+        $sources = [];
+        foreach ((array)($settings['linkTypes'] ?? []) as $linkType) {
+            if (!is_array($linkType) || ($linkType['enabled'] ?? true) === false) {
+                continue;
+            }
+
+            $type = strtolower((string)preg_replace('/^.*\\\\/', '', (string)($linkType['type'] ?? '')));
+            // Like Hyper, allow all sources if the setting is missing.
+            $sources[$type] = [...($sources[$type] ?? []), ...(array)($linkType['sources'] ?? '*')];
+        }
+
+        foreach (array_intersect(self::SOURCE_TYPES, $decision->craftLinkTypes) as $type) {
+            if (!isset($sources[$type]) || $this->normalizeSources($sources[$type]) === '*') {
+                continue;
+            }
+
+            $this->mapSources($decision, $type, $sources[$type], $availableSources, 'Hyper', $isPrepared);
+        }
+
+        // Craft turns these on for entry links that have settings, but not these.
+        if (isset($decision->typeSettings['entry']) && property_exists(Entry::class, 'showUnpermittedSections')) {
+            $decision->typeSettings['entry'] += ['showUnpermittedSections' => false, 'showUnpermittedEntries' => false];
+        }
+    }
+
     private function mapLinkitSettings(
         MappingDecision $decision,
         array $settings,
         array $availableSources,
-        array $capabilities
+        array $capabilities,
+        bool $isPrepared,
     ): void {
         $typeSettings = [];
         $unmapped = [];
@@ -232,7 +263,7 @@ class MappingStrategyService extends Component
             'enableTitle' => false,
             'enableAriaLabel' => false,
             'typeSettings' => $typeSettings,
-        ], $availableSources, $capabilities, 'Linkit');
+        ], $availableSources, $capabilities, $isPrepared, 'Linkit');
 
         $socialTypes = array_intersect(self::LINKIT_SOCIAL_TYPES, array_keys($typeSettings));
         if ($socialTypes !== []) {
@@ -270,6 +301,7 @@ class MappingStrategyService extends Component
         array $settings,
         array $availableSources,
         array $capabilities,
+        bool $isPrepared,
         string $sourceLabel = 'Typed Link'
     ): void {
         $showLabelField = ($settings['allowCustomText'] ?? true) || trim((string)($settings['defaultText'] ?? '')) !== '';
@@ -358,35 +390,9 @@ class MappingStrategyService extends Component
                 }
             }
 
-            if (!in_array($type, ['asset', 'category', 'entry', 'product'], true) || !array_key_exists('sources', $typeSettings)) {
-                continue;
+            if (in_array($type, self::SOURCE_TYPES, true) && array_key_exists('sources', $typeSettings)) {
+                $this->mapSources($decision, $type, $typeSettings['sources'], $availableSources, $sourceLabel, $isPrepared);
             }
-
-            $sources = $this->normalizeSources($typeSettings['sources']);
-            if ($sources === '*') {
-                $decision->typeSettings[$type] = ['sources' => '*'];
-                continue;
-            }
-
-            $validSources = array_values(array_intersect($sources, $availableSources[$type] ?? []));
-            if ($validSources === []) {
-                $decision->unsupportedReasons[] = sprintf(
-                    self::SOURCES_REASON,
-                    $sourceLabel,
-                    $type
-                );
-                continue;
-            }
-
-            if (count($validSources) !== count($sources)) {
-                $decision->warnings[] = sprintf(
-                    '%s %s source restrictions were narrowed to sources that still exist in this Craft installation.',
-                    $sourceLabel,
-                    $type
-                );
-            }
-
-            $decision->typeSettings[$type] = ['sources' => $validSources];
         }
 
         $decision->advancedFields = array_values(array_unique($decision->advancedFields));
@@ -395,6 +401,47 @@ class MappingStrategyService extends Component
         if ($decision->unsupportedReasons !== []) {
             $decision->status = MappingDecision::STATUS_UNSUPPORTED;
         }
+    }
+
+    private function mapSources(
+        MappingDecision $decision,
+        string $type,
+        mixed $sources,
+        array $availableSources,
+        string $sourceLabel,
+        bool $isPrepared,
+    ): void {
+        $sources = $this->normalizeSources($sources);
+        if ($sources === '*') {
+            $decision->typeSettings[$type] = ['sources' => '*'];
+            return;
+        }
+
+        $validSources = array_values(array_intersect($sources, $availableSources[$type] ?? []));
+        if ($validSources === [] && $isPrepared) {
+            // Refusing would leave the field half migrated, and the native field does not change anymore.
+            $decision->warnings[] = sprintf(self::PREPARED_SOURCES_WARNING, $sourceLabel, $type);
+            return;
+        }
+
+        if ($validSources === []) {
+            $decision->unsupportedReasons[] = sprintf(
+                self::SOURCES_REASON,
+                $sourceLabel,
+                $type
+            );
+            return;
+        }
+
+        if (count($validSources) !== count($sources)) {
+            $decision->warnings[] = sprintf(
+                '%s %s source restrictions were narrowed to sources that still exist in this Craft installation.',
+                $sourceLabel,
+                $type
+            );
+        }
+
+        $decision->typeSettings[$type] = ['sources' => $validSources];
     }
 
     private function normalizeSources(mixed $sources): array|string
