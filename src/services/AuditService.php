@@ -463,11 +463,8 @@ class AuditService extends Component
             $types = [];
             $enableAll = ($settings['enableAllLinkTypes'] ?? false) === true;
             foreach ((array)($settings['typeSettings'] ?? []) as $type => $typeSettings) {
-                $typeSettings = (array)$typeSettings;
-                $enabled = array_key_exists('enabled', $typeSettings)
-                    ? $typeSettings['enabled'] === true
-                    : $enableAll;
-                if ($enabled) {
+                // With all types on, Typed Link ignores the switch of each type, which is off by default.
+                if ($enableAll || (((array)$typeSettings)['enabled'] ?? false) === true) {
                     $types[] = $this->normalizeHyperType((string)$type);
                 }
             }

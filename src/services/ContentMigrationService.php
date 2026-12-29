@@ -775,6 +775,13 @@ class ContentMigrationService extends Component
         if (method_exists($link, 'getSiteId')) {
             $value['linkedSiteId'] = $link->getSiteId();
         }
+        // Only the link itself knows where such a type keeps its destination. A link to a site has just a site ID.
+        if (
+            !in_array($value['type'], ['asset', 'category', 'custom', 'email', 'entry', 'tel', 'url'], true) &&
+            !$link->isEmpty()
+        ) {
+            $value['hasOtherDestination'] = true;
+        }
 
         return $value;
     }
@@ -1044,7 +1051,7 @@ class ContentMigrationService extends Component
 
     private function hasDestination(array $value): bool
     {
-        foreach (['linkValue', 'value', 'url', 'linkedUrl', 'linkedId'] as $key) {
+        foreach (['linkValue', 'value', 'url', 'linkedUrl', 'linkedId', 'hasOtherDestination'] as $key) {
             $destination = $value[$key] ?? null;
             // Hyper 2 stores a cleared link to an element as `[null]`.
             if (is_string($destination) ? trim($destination) !== '' : array_filter((array)$destination) !== []) {

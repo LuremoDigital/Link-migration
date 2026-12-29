@@ -61,6 +61,22 @@ final class TypedLinkFixture extends \yii\base\Model
     }
 }
 
+final class TypedSiteLinkFixture extends \yii\base\Model
+{
+    public ?int $linkedSiteId = null;
+    public ?string $customText = null;
+
+    public function isEmpty(): bool
+    {
+        return empty($this->linkedSiteId);
+    }
+
+    public function getLinkType(): object
+    {
+        return (object)['name' => 'site'];
+    }
+}
+
 final class ContentMigrationServiceTest extends TestCase
 {
     private mixed $previousApp;
@@ -691,6 +707,26 @@ final class ContentMigrationServiceTest extends TestCase
                 ['runtimeHandle' => 'cta'],
             ),
         );
+    }
+
+    public function testTypedLinkToASiteIsReportedInsteadOfSkippedAsEmpty(): void
+    {
+        $service = new ContentMigrationService();
+        $field = new FieldAudit(['sourceKind' => 'typed-link']);
+        $isEmpty = new \ReflectionMethod($service, 'isEmptyHyperValue');
+        $read = fn(array $config) => (new \ReflectionMethod($service, 'readTypedLink'))
+            ->invoke($service, new TypedSiteLinkFixture($config));
+
+        foreach ([['linkedSiteId' => 2], ['linkedSiteId' => 2, 'customText' => 'Hello']] as $config) {
+            $value = $read($config);
+            self::assertFalse($isEmpty->invoke($service, $value));
+
+            $conversion = (new \ReflectionMethod($service, 'convertSourceValue'))->invoke($service, $field, $value, 1);
+            self::assertSame('unsupported', $conversion['status']);
+            self::assertSame(['Unsupported Typed Link type for content migration: site'], $conversion['warnings']);
+        }
+
+        self::assertTrue($isEmpty->invoke($service, $read([])));
     }
 
     public function testSavingKeepsTypedLinksAndMakesNoRevision(): void
