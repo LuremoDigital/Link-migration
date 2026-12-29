@@ -49,6 +49,7 @@ final class AgentPromptServiceTest extends TestCase
             'product' => [ContentMigrationService::PRODUCT_AS_URL_WARNING, $type],
             'SMS' => [ContentMigrationService::SMS_WARNING, $type],
             'custom fields' => [ContentMigrationService::CUSTOM_FIELDS_WARNING, 'The Hyper link has something in its custom fields'],
+            'custom fields without a destination' => [ContentMigrationService::FIELDS_NO_DESTINATION_WARNING, 'The Hyper link has something in its custom fields'],
             'attributes' => [
                 sprintf(ContentMigrationService::ATTRIBUTES_WARNING, "data-x\n" . self::INJECTION . ' native Link field'),
                 'The Hyper link has custom attributes, or classes, that a native link cannot hold',

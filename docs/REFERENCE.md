@@ -152,11 +152,13 @@ Other attributes, and values that Craft would change, such as the class `md:flex
 
 Custom fields of a Hyper link have no place in a native link. If at least one of them has a value, the link is copied with a warning, which holds up the field. A switch that is off or a number `0` counts as a value, because an editor can have chosen it. Empty custom fields give no warning.
 
+A link without a destination is not copied. If something is filled in in its custom fields, it gives a warning and holds up the field until you empty them or remove the link. Here, a switch that is off and a field that still has its default do not count, because Hyper stores those for every link that was added and left empty, or cleared. A default that an editor chose on purpose looks the same, so it is not reported either. In old revisions such a link does not hold up the field: the report lists the custom fields under `revisionLosses`.
+
 ### Links that need a closer look
 
 - **Deleted elements:** the link is copied with its text and has no URL, just like the source link. The report counts these under `deadLinks`. `.label` still returns the text, so check `.url` before you show the link.
 - **Cleared links:** a Hyper or Linkit link that was cleared after it was copied is cleared in the native field too. For Typed Link you get a warning, which holds up the field until you clear the native field yourself. A native link that you filled in by hand, next to an empty source field, stays as it is. The same goes for a native link whose Hyper or Linkit value was dropped by Craft, because the entry was saved while the source field was not in its layout.
-- **No destination:** a link with only a text, such as Hyper's Passive type, is not copied, because Craft stores nothing without a destination. It gives a warning and holds up `finalize` until you give it a destination or clear it. In old revisions it does not hold it up: the report lists the texts under `revisionTexts`. A link without a text and a destination counts as empty and gives no warning, even if it has a title, an ARIA label or custom fields.
+- **No destination:** a link with only a text, such as Hyper's Passive type, is not copied, because Craft stores nothing without a destination. It gives a warning and holds up `finalize` until you give it a destination or clear it. In old revisions it does not hold it up: the report lists the texts under `revisionTexts`. A link without a text and a destination counts as empty and gives no warning, even if it has a title or an ARIA label. For custom fields, see [Hyper custom fields](#hyper-custom-fields).
 
 ### Typed Link Field
 

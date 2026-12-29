@@ -188,6 +188,7 @@ class GuideController extends Controller
         $preview = $service->migrate($this->auditOf($plans), ['dryRun' => true]);
 
         if ($preview->migratedCount === 0 && $this->problems($preview) === [] && $this->plansAt(FieldPlan::STEP_CONTENT) === []) {
+            $this->showRevisionLosses($preview);
             $this->showRevisionTexts($preview);
             $this->success('All content is copied and up to date.');
             return null;
@@ -218,8 +219,8 @@ class GuideController extends Controller
         }
         if ($blocked === []) {
             $exceptions = array_keys(array_filter([
-                'attributes' => $result->revisionLossCount,
                 'texts without a destination' => $result->revisionTextCount,
+                'lost attributes or custom fields' => $result->revisionLossCount,
             ]));
             $exception = $exceptions !== [] ? ', apart from the ' . implode(' and ', $exceptions) . ' in old revisions' : '';
             $this->success(trim("$summary Every link was read back and matches its source$exception."));
@@ -651,10 +652,18 @@ class GuideController extends Controller
             return;
         }
 
+        $names = [];
+        foreach (['attributes' => 'custom attributes', 'customFields' => 'custom fields of a link without a destination'] as $key => $label) {
+            $lost = array_unique(array_merge(...array_column($result->revisionLosses, $key)));
+            if ($lost !== []) {
+                $names[] = "$label (" . implode(', ', $lost) . ')';
+            }
+        }
+
         $this->line(sprintf(
-            "\n%s in old revisions will lose custom attributes that a Craft link cannot hold: %s. This does not hold up the migration, but the attributes are missing if someone restores such a revision.",
+            "\n%s in old revisions will lose something that a Craft link cannot hold: %s. This does not hold up the migration, but it is missing if someone restores such a revision.",
             $this->count($result->revisionLossCount, 'link'),
-            implode(', ', array_unique(array_merge(...array_column($result->revisionLosses, 'attributes')))),
+            implode(' and ', $names),
         ));
     }
 

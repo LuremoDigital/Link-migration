@@ -35,9 +35,9 @@ class AgentPromptService extends Component
             'Replace the link with one of a supported type: URL, entry, asset, category, email or phone. Keep its text and other settings. A user has no page in Craft, even if the source plugin makes up an address, so ask where such a link has to lead. If another link has an address now (`getUrl()`), use a URL link with that address, so that the page stays the same. That works for most links to a site or a product variant. For an embed, first check what the templates do with it. SMS links can stay on Craft 5.7 or later, and product links on Commerce 5.1 or later. Ask before you update either of them.',
         ],
         [
-            [ContentMigrationService::CUSTOM_FIELDS_WARNING],
+            [ContentMigrationService::CUSTOM_FIELDS_WARNING, ContentMigrationService::FIELDS_NO_DESTINATION_WARNING],
             'The Hyper link has something in its custom fields',
-            'A native link has no place for that. Search the templates for these custom fields. If the site uses them, the data needs another place, such as a field next to the link: propose one and ask. If nothing uses them, ask whether the data can go. Then save the source link with `fields` set to `[]`. A switch that is off or a number `0` counts as data too. If the custom fields do not stay empty, replace the link with one of a link type without custom fields.',
+            'A native link has no place for that. Search the templates for these custom fields. If the site uses them, the data needs another place, such as a field next to the link: propose one and ask. If nothing uses them, ask whether the data can go. Then save the source link with `fields` set to `[]`. A switch that is off or a number `0` counts as data too. If the custom fields do not stay empty, replace the link with one of a link type without custom fields. If the link has no destination and no text, clear the whole link instead.',
         ],
         [
             [ContentMigrationService::ATTRIBUTES_WARNING],
