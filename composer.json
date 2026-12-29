@@ -1,6 +1,6 @@
 {
   "name": "luremo/craft-link-migrator",
-  "description": "Move Hyper and Typed Link fields to Craft's own Link field with one guided command.",
+  "description": "Move Hyper, Typed Link and Linkit fields to Craft's own Link field with one guided command.",
   "type": "craft-plugin",
   "keywords": [
     "craftcms",
@@ -8,6 +8,7 @@
     "migration",
     "hyper",
     "typed-link",
+    "linkit",
     "link",
     "cli"
   ],
@@ -49,7 +50,7 @@
   "extra": {
     "name": "Link Migrator",
     "handle": "link-migrator",
-    "description": "Move Hyper and Typed Link fields to Craft's own Link field with one guided command.",
+    "description": "Move Hyper, Typed Link and Linkit fields to Craft's own Link field with one guided command.",
     "class": "luremo\\linkmigrator\\LinkMigrator",
     "schemaVersion": "1.2.0",
     "developer": "Luremo",

@@ -86,7 +86,7 @@ class ReportService extends Component
         $controller->stdout("- Back up the database and project config before non-dry runs.\n");
         $controller->stdout("- Keep each source plugin installed and enabled through the staged workflow.\n");
         $controller->stdout("- Prepare creates new native fields instead of overwriting source fields.\n");
-        $controller->stdout("- Finalize only updates field layouts; v1 does not delete Hyper fields automatically.\n\n");
+        $controller->stdout("- Finalize only updates field layouts; v1 does not delete source fields automatically.\n\n");
     }
 
     public function writeFieldResult(MigrationReport $report, FieldMigrationResult $result, ?Controller $controller = null): void

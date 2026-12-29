@@ -5,11 +5,11 @@ Moves the link fields of a Craft site from a third-party plugin to Craft's own L
 ## Language
 
 **Source field**:
-A Hyper or Typed Link field whose links have to move.
-_Avoid_: Hyper field (when Typed Link is meant too), old field
+A Hyper, Typed Link or Linkit field whose links have to move.
+_Avoid_: Hyper field (when Typed Link or Linkit is meant too), old field
 
 **Source plugin**:
-The plugin that a source field belongs to: Hyper or Typed Link Field.
+The plugin that a source field belongs to: Hyper, Typed Link Field or Linkit.
 
 **Native field**:
 The Craft Link field that receives the links of one source field.

@@ -16,6 +16,7 @@ use craft\events\RevisionEvent;
 use craft\fields\data\LinkData;
 use craft\fields\linktypes\Email;
 use craft\fields\linktypes\Phone;
+use craft\fields\linktypes\Sms;
 use craft\fields\linktypes\Url;
 use craft\helpers\Html;
 use craft\services\Elements;
@@ -36,6 +37,7 @@ class ContentMigrationService extends Component
     private const CLEARED_WARNING = 'The source link was cleared after it was copied, but the native field still has it. Clear the native field too, or fill in the source link again. Then run the content migration again.';
 
     private const NATIVE_LINK_TYPES = ['asset', 'category', 'email', 'entry', 'phone', 'tel', 'url'];
+    private const ELEMENT_LINK_TYPES = ['asset', 'category', 'entry', 'product'];
     private const ADVANCED_FIELD_LABELS = [
         'urlSuffix' => 'URL Suffix',
         'target' => 'Target',
@@ -61,7 +63,7 @@ class ContentMigrationService extends Component
             if (!$fieldAudit->sourcePluginAvailable) {
                 $result->recordError([
                     'field' => $fieldAudit->handle,
-                    'reason' => ($fieldAudit->sourceKind === 'typed-link' ? 'Typed Link Field' : 'Hyper') . ' must be installed and enabled so its values can be hydrated before content migration.',
+                    'reason' => FieldAudit::PLUGIN_NAMES[$fieldAudit->sourceKind] . ' must be installed and enabled so its values can be hydrated before content migration.',
                 ]);
                 continue;
             }
@@ -99,7 +101,7 @@ class ContentMigrationService extends Component
             if ($layoutIds === []) {
                 $result->addWarning([
                     'field' => $fieldAudit->handle,
-                    'warnings' => ['Hyper field is not present in any field layout; content was not migrated.'],
+                    'warnings' => ['The source field is not present in any field layout; content was not migrated.'],
                 ]);
                 continue;
             }
@@ -305,7 +307,7 @@ class ContentMigrationService extends Component
                 'checked' => 0,
                 'unverified' => [[
                     'field' => $fieldAudit->handle,
-                    'warnings' => ['Hyper field is not present in any field layout.'],
+                    'warnings' => ['The source field is not present in any field layout.'],
                 ]],
             ];
         }
@@ -362,7 +364,7 @@ class ContentMigrationService extends Component
                             'field' => $fieldAudit->handle,
                             'elementId' => $element->id,
                             'siteId' => $element->siteId,
-                            'warnings' => $conversion['warnings'] ?: ['Native Link target does not match the current Hyper value.'],
+                            'warnings' => $conversion['warnings'] ?: ['Native Link target does not match the current source value.'],
                         ];
                     }
                 }
@@ -516,7 +518,7 @@ class ContentMigrationService extends Component
 
         // Craft drops the source value when an element is saved while the source field is not in its
         // layout, such as after a switch that was undone. The native link is then the only one left.
-        if ($fieldAudit->sourceKind === 'hyper' && !$this->hasStoredSourceValue($element, $fieldAudit)) {
+        if ($fieldAudit->sourceKind !== 'typed-link' && !$this->hasStoredSourceValue($element, $fieldAudit)) {
             return false;
         }
 
@@ -534,7 +536,7 @@ class ContentMigrationService extends Component
     }
 
     /**
-     * Whether the content has the source field at all. Clearing a Hyper link stores an empty list. A new
+     * Whether the content has the source field at all. Clearing a Hyper or Linkit link stores an empty one. A new
      * revision or draft leaves that out, so the element it was made from counts too.
      */
     protected function hasStoredSourceValue(ElementInterface $element, FieldAudit $fieldAudit): bool
@@ -657,8 +659,8 @@ class ContentMigrationService extends Component
             $value = $value->id;
         }
 
-        if (in_array($type, ['asset', 'category', 'entry'], true)) {
-            if (is_string($value) && preg_match('/^\{(?:asset|category|entry):(\d+)@/', $value, $matches)) {
+        if (in_array($type, self::ELEMENT_LINK_TYPES, true)) {
+            if (is_string($value) && preg_match('/^\{(?:asset|category|entry|product):(\d+)@/', $value, $matches)) {
                 $value = $matches[1];
             }
             $value = is_numeric($value) ? (int)$value : $value;
@@ -1140,10 +1142,9 @@ class ContentMigrationService extends Component
         $warnings = [];
         $isDead = false;
 
-        $type = $this->normalizeType(
-            $this->readHyperProperty($value, ['type', 'linkType', 'handle'])
-            ?? $this->resolveHyperTypeHandle($this->readHyperProperty($value, ['linkTypeHandle']), $linkTypes)
-        );
+        $type = $this->readHyperProperty($value, ['type', 'linkType', 'handle'])
+            ?? $this->resolveHyperTypeHandle($this->readHyperProperty($value, ['linkTypeHandle']), $linkTypes);
+        $type = MappingStrategyService::hyperType((string)$type);
         $text = $this->readHyperProperty($value, ['text', 'label', 'linkText']);
         $target = $this->readHyperProperty($value, ['target', 'newWindow']);
         $urlSuffix = $this->readHyperProperty($value, ['urlSuffix']);
@@ -1157,7 +1158,7 @@ class ContentMigrationService extends Component
         $linkedSiteId = $this->readHyperProperty($value, ['linkSiteId', 'siteId']) ?? $elementSiteId;
         $element = $this->readElement($value) ?? $this->resolveLinkedElement($type, $linkValue, $linkedSiteId);
 
-        if ($customFields) {
+        if ($this->hasFilledValue($customFields)) {
             $warnings[] = 'Custom Hyper link fields were preserved in backup only.';
         }
 
@@ -1167,14 +1168,16 @@ class ContentMigrationService extends Component
             'email' => 'email',
             'entry' => 'entry',
             'phone' => 'tel',
+            'product' => MappingStrategyService::supportsLinkType('product') ? 'product' : null,
+            'sms' => MappingStrategyService::supportsLinkType('sms') ? 'sms' : null,
             'url' => 'url',
             default => null,
         };
 
-        if ($type === 'sms') {
+        if ($type === 'sms' && $nativeType === null) {
             return [
                 'status' => 'unsupported',
-                'warnings' => ['Link Migrator does not convert SMS links.'],
+                'warnings' => ['SMS links need Craft 5.7 or later.'],
                 'backup' => $backup,
             ];
         }
@@ -1206,7 +1209,7 @@ class ContentMigrationService extends Component
             }
         }
 
-        if (in_array($type, ['entry', 'asset', 'category'], true)) {
+        if (in_array($nativeType, self::ELEMENT_LINK_TYPES, true)) {
             $isDead = !$element;
             $linkValue = $element
                 ? $this->elementReference($nativeType, (int)$element->getCanonicalId(), (int)$element->siteId)
@@ -1250,6 +1253,24 @@ class ContentMigrationService extends Component
     }
 
     /**
+     * Whether a custom field value holds anything. `false` and `0` count, because an editor can have chosen them.
+     */
+    private function hasFilledValue(mixed $value): bool
+    {
+        if (is_array($value)) {
+            foreach ($value as $item) {
+                if ($this->hasFilledValue($item)) {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        return $value !== null && $value !== '';
+    }
+
+    /**
      * Hyper 3 values name their link type by the handle it has on the field, not by class.
      * A handle the field no longer knows is returned as is, so the report can name it.
      */
@@ -1275,9 +1296,11 @@ class ContentMigrationService extends Component
             ];
         }
 
-        $conversion = $fieldAudit->sourceKind === 'typed-link'
-            ? $this->convertTypedLinkValue($value, $elementSiteId)
-            : $this->convertHyperValue($value, $elementSiteId, (array)($fieldAudit->rawSettings['linkTypes'] ?? []));
+        $conversion = match ($fieldAudit->sourceKind) {
+            'typed-link' => $this->convertTypedLinkValue($value, $elementSiteId),
+            'linkit' => $this->convertLinkitValue($value, $elementSiteId, !empty($fieldAudit->rawSettings['allowTarget'])),
+            default => $this->convertHyperValue($value, $elementSiteId, (array)($fieldAudit->rawSettings['linkTypes'] ?? [])),
+        };
 
         // A Hyper 3 link that stores no choice follows its field. Hyper 2, which has no shared configs, does not.
         if (
@@ -1292,7 +1315,7 @@ class ContentMigrationService extends Component
             $conversion['summary']['target'] = '_blank';
         }
 
-        if ($fieldAudit->sourceKind === 'typed-link' && $conversion['status'] === 'ok') {
+        if ($fieldAudit->sourceKind !== 'hyper' && $conversion['status'] === 'ok') {
             $allowCustomText = $fieldAudit->rawSettings['allowCustomText'] ?? true;
             $defaultText = $fieldAudit->rawSettings['defaultText'] ?? '';
             if (!$allowCustomText) {
@@ -1307,7 +1330,10 @@ class ContentMigrationService extends Component
                 $site = Craft::$app && is_numeric($elementSiteId)
                     ? Craft::$app->getSites()->getSiteById((int)$elementSiteId)
                     : null;
-                $label = Craft::t('site', (string)$defaultText, [], $site?->language);
+                // Linkit does not translate it.
+                $label = $fieldAudit->sourceKind === 'linkit'
+                    ? (string)$defaultText
+                    : Craft::t('site', (string)$defaultText, [], $site?->language);
                 $conversion['payload']['label'] = $label;
                 $conversion['summary']['label'] = $label;
             }
@@ -1315,7 +1341,7 @@ class ContentMigrationService extends Component
 
         if (
             $conversion['status'] === 'ok' &&
-            !empty($fieldAudit->rawSettings['autoNoReferrer']) &&
+            (!empty($fieldAudit->rawSettings['autoNoReferrer']) || $fieldAudit->sourceKind === 'linkit') &&
             ($conversion['payload']['target'] ?? null) === '_blank'
         ) {
             $conversion['payload']['rel'] = 'noopener noreferrer';
@@ -1328,6 +1354,16 @@ class ContentMigrationService extends Component
     {
         $payload = $conversion['payload'];
         $type = $payload['type'] ?? null;
+        // Source plugins keep SMS links in their URL type, but the URL type of Craft only accepts them with custom schemes on.
+        if (
+            $type === 'url' &&
+            is_string($payload['value'] ?? null) &&
+            str_starts_with(strtolower($payload['value']), 'sms:') &&
+            MappingStrategyService::supportsLinkType('sms') &&
+            !(new Url($targetField->typeSettings['url'] ?? []))->validateValue($payload['value'])
+        ) {
+            $type = $payload['type'] = $conversion['summary']['type'] = 'sms';
+        }
         if (!is_string($type) || !in_array($type, $targetField->types, true)) {
             return [
                 'status' => 'unsupported',
@@ -1336,9 +1372,9 @@ class ContentMigrationService extends Component
             ];
         }
 
-        if (in_array($type, ['email', 'tel', 'url'], true)) {
+        if (in_array($type, ['email', 'sms', 'tel', 'url'], true)) {
             // Not `Link::types()`, which is private before Craft 5.9.5.
-            $linkTypeClass = ['email' => Email::class, 'tel' => Phone::class, 'url' => Url::class][$type];
+            $linkTypeClass = ['email' => Email::class, 'sms' => Sms::class, 'tel' => Phone::class, 'url' => Url::class][$type];
             $linkType = new $linkTypeClass($targetField->typeSettings[$type] ?? []);
             $value = $payload['value'] ?? null;
             $error = null;
@@ -1358,7 +1394,8 @@ class ContentMigrationService extends Component
             $conversion['summary']['value'] = $normalized;
         }
 
-        if ($sourceKind === 'hyper') {
+        if ($sourceKind !== 'typed-link') {
+            $sourceLabel = FieldAudit::SOURCE_LABELS[$sourceKind];
             [$customPayload, $lostAttributes] = $this->mapCustomAttributes(
                 $conversion['customAttributes'] ?? null,
                 (string)($payload['class'] ?? ''),
@@ -1382,7 +1419,7 @@ class ContentMigrationService extends Component
 
             if (!empty($payload['label']) && property_exists($targetField, 'showLabelField') && !$targetField->showLabelField) {
                 unset($payload['label']);
-                $conversion['warnings'][] = 'Prepared native Link field cannot store the Hyper text. Turn on “Show the Label field” in the settings of the native field and run the content migration again.';
+                $conversion['warnings'][] = "Prepared native Link field cannot store the $sourceLabel text. Turn on “Show the Label field” in the settings of the native field and run the content migration again.";
             }
 
             foreach (self::ADVANCED_FIELD_LABELS as $attribute => $label) {
@@ -1395,15 +1432,16 @@ class ContentMigrationService extends Component
                         if ($targetField->showTargetField) {
                             continue;
                         }
-                        $conversion['warnings'][] = 'Prepared native Link field cannot store the Hyper Target. Turn on “Show the “Open in a new tab” field” in the settings of the native field and run the content migration again.';
+                        $conversion['warnings'][] = "Prepared native Link field cannot store the $sourceLabel Target. Turn on “Show the “Open in a new tab” field” in the settings of the native field and run the content migration again.";
                     }
                     // This Craft version has no place for the attribute, so a warning could never be resolved.
                     unset($payload[$attribute]);
                 } elseif (!in_array($attribute, $targetField->advancedFields, true)) {
                     unset($payload[$attribute]);
                     $conversion['warnings'][] = sprintf(
-                        'Prepared native Link field cannot store the Hyper %1$s. Enable %1$s under Advanced Fields of the native field and run the content migration again.',
+                        'Prepared native Link field cannot store the %2$s %1$s. Enable %1$s under Advanced Fields of the native field and run the content migration again.',
                         $label,
+                        $sourceLabel,
                     );
                 }
             }
@@ -1564,6 +1602,9 @@ class ContentMigrationService extends Component
         $element = $this->readElement($value) ?? $this->resolveLinkedElement($type, $linkedId, $linkedSiteId);
 
         $nativeType = MappingStrategyService::TYPED_LINK_TYPE_MAP[$type] ?? null;
+        if ($type === 'craftcommerce-product' && MappingStrategyService::supportsLinkType('product')) {
+            $nativeType = 'product';
+        }
 
         if ($nativeType === null) {
             return [
@@ -1573,7 +1614,7 @@ class ContentMigrationService extends Component
             ];
         }
 
-        if (in_array($nativeType, ['asset', 'category', 'entry'], true)) {
+        if (in_array($nativeType, self::ELEMENT_LINK_TYPES, true)) {
             $isDead = !$element;
             $linkValue = $element
                 ? $this->elementReference($nativeType, (int)$element->getCanonicalId(), (int)$element->siteId)
@@ -1618,6 +1659,47 @@ class ContentMigrationService extends Component
             'warnings' => $warnings,
             'isDead' => $isDead,
             'backup' => $backup,
+        ];
+    }
+
+    private function convertLinkitValue(mixed $value, ?int $elementSiteId, bool $allowTarget): array
+    {
+        $type = MappingStrategyService::linkitType((string)$this->readHyperProperty($value, ['type']));
+        $linkValue = (string)$this->readHyperProperty($value, ['value']);
+        $warning = null;
+
+        if (in_array($type, MappingStrategyService::LINKIT_SOCIAL_TYPES, true)) {
+            $type = 'url';
+        } elseif ($type === 'product' && MappingStrategyService::supportsLinkType('product')) {
+            $type = 'craftcommerce-product';
+        }
+
+        if (!in_array($type, ['asset', 'category', 'craftcommerce-product', 'email', 'entry', 'phone', 'url'], true)) {
+            $warning = sprintf('Unsupported Linkit link type for content migration: %s', $type ?: 'unknown');
+        } elseif ($type === 'url' && str_starts_with($linkValue, '@')) {
+            $warning = 'The link starts with an alias, such as `@web`, and Craft links cannot hold aliases. Replace it with a full address or a path. Then run the content migration again.';
+        }
+        if ($warning !== null) {
+            return ['status' => 'unsupported', 'warnings' => [$warning], 'backup' => $this->backupPayload($value)];
+        }
+
+        // Craft puts a `+` in place of a space, which makes it another address. Older versions also do that in phone numbers.
+        if ($type === 'url') {
+            $linkValue = str_replace(' ', '%20', trim($linkValue));
+        } elseif ($type === 'phone' && str_contains((new Phone())->normalizeValue('0 0'), '+')) {
+            $linkValue = str_replace(' ', '-', trim($linkValue));
+        }
+
+        return [
+            ...$this->convertTypedLinkValue([
+                'type' => $type,
+                'linkedId' => $linkValue,
+                'linkedUrl' => $linkValue,
+                'customText' => $this->readHyperProperty($value, ['customText']),
+                // Linkit ignores a stored choice if the field does not offer it.
+                'target' => $allowTarget && $this->readHyperProperty($value, ['target']) ? '_blank' : null,
+            ], $elementSiteId),
+            'backup' => $this->backupPayload($value),
         ];
     }
 
@@ -1696,7 +1778,7 @@ class ContentMigrationService extends Component
             'asset' => Asset::class,
             'category' => Category::class,
             'entry' => Entry::class,
-            'product' => class_exists('craft\\commerce\\elements\\Product') ? 'craft\\commerce\\elements\\Product' : null,
+            'product', 'craftcommerce-product' => class_exists('craft\\commerce\\elements\\Product') ? 'craft\\commerce\\elements\\Product' : null,
             default => null,
         };
 
