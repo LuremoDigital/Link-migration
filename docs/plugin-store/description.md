@@ -1,9 +1,9 @@
 <!--
 The Plugin Store listing. Copy it by hand into Craft Console; nothing syncs it.
-It describes version 2.0.0. Version 1.5.0 does not have the `php craft link-migrator` guide.
+It describes the version after 2.0.0, which adds Linkit. Version 1.5.0 does not have the `php craft link-migrator` guide.
 
 Short description:
-Move Hyper and Typed Link fields to Craft's own Link field with one guided command.
+Move Hyper, Typed Link and Linkit fields to Craft's own Link field with one guided command.
 
 Images, in this order: screenshots/1-guide.png to 5-same-handle.png
 Icon: src/icon.svg
@@ -11,7 +11,7 @@ Icon: src/icon.svg
 The long description starts below this comment.
 -->
 
-Does your Craft 5 site use **Verbb Hyper** or **Typed Link Field**, and do you want to use Craft's built-in **Link** field instead? Link Migrator adds the new fields, copies your links into them, and removes the old fields from your entry forms.
+Does your Craft 5 site use **Verbb Hyper**, **Typed Link Field** or **Linkit**, and do you want to use Craft's built-in **Link** field instead? Link Migrator adds the new fields, copies your links into them, and removes the old fields from your entry forms.
 
 You run one command:
 
@@ -40,12 +40,13 @@ There is no undo command after the switch. To go back, you restore your database
 
 ## What moves
 
-URL, entry, asset, category, Commerce product, email, phone and SMS links move with their text, new-tab setting, URL suffix, title, ARIA label, class, ID and `rel`, as far as your Craft version supports them.
+URL, entry, asset, category, Commerce product, email, phone and SMS links move with their text, new-tab setting, URL suffix, title, ARIA label, class, ID and `rel`, as far as your Craft version supports them. Linkit's Twitter, Facebook, Instagram and LinkedIn links become URL links.
 
 These cases need your attention first:
 
 - Fields that allow multiple links are skipped, because Craft's Link field holds one link.
 - Links to users, sites or product variants, and embeds, do not move. SMS links need Craft 5.7 or later, and product links need Commerce 5.1 or later.
+- Linkit links that start with an alias, such as `@web`, need a full address or a path first.
 - Hyper links with something in their custom fields, or with attributes such as `data-track`, need a change before their field can be switched over.
 
 The scan of your templates cannot find everything. Test your pages and GraphQL queries as well.
@@ -60,12 +61,12 @@ There are separate commands for scripts and CI, with dry runs and JSON reports.
 
 - Craft CMS 5.5 or later. 5.6 or later is better, because older versions cannot store a link's title, class or `rel`.
 - PHP 8.2 or later.
-- Hyper or Typed Link Field, installed and enabled until every field is switched over.
+- Hyper, Typed Link Field or Linkit, installed and enabled until every field is switched over.
 
-The whole migration was tested with Hyper 2.3.19 and 3.4.0, and with Typed Link Field 3.0.0-beta. Try it on a copy of your site first.
+The whole migration was tested with Hyper 2.3.19 and 3.4.0, with Typed Link Field 3.0.0-beta, and with Linkit 5.0.0. Try it on a copy of your site first.
 
 ## Free and open source
 
 Link Migrator is free, with every feature included, under the MIT license. Found a bug? [Report it on GitHub](https://github.com/LuremoDigital/Link-migration/issues).
 
-Link Migrator is not affiliated with Verbb, which makes Hyper, or with the makers of Typed Link Field.
+Link Migrator is not affiliated with Verbb, which makes Hyper, or with the makers of Typed Link Field and Linkit.

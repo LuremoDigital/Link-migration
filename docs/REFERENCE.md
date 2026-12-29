@@ -124,10 +124,11 @@ Do not deploy the switch before the content is copied and checked everywhere. Ap
 | Source type | Native type | Notes |
 | --- | --- | --- |
 | URL, entry, asset, category, email | The same type | Links to elements keep the site they point to. |
-| Commerce product | Product | Needs Commerce 5.1 or later. With an older version, a Hyper link becomes a URL link with a warning, and a Typed Link is not copied. Both hold up the field. |
+| Commerce product | Product | Needs Commerce 5.1 or later. With an older version, a Hyper link becomes a URL link with a warning, and a Typed Link or Linkit link is not copied. All of them hold up the field. |
 | Phone | Phone (`tel`) | |
 | SMS: an `sms:` address in a Hyper URL link, or an SMS type of another plugin | SMS | Needs Craft 5.7 or later. The native field gets the SMS type if the Hyper type has the name or handle “SMS”. Otherwise you get a warning, until you turn on **SMS** in the native field. Craft writes `?body=` as `&body=`. |
 | Typed Link `custom` | URL | Only if the native field accepts the value. |
+| Linkit Twitter, Facebook, Instagram, LinkedIn | URL | |
 | Hyper embed, custom or plugin type | URL, if it has one | Reported as a warning, which holds up the field. |
 | Anything else, such as user, site or product variant | None | Not copied. Reported as a warning, which holds up the field. |
 
@@ -148,7 +149,7 @@ Custom fields of a Hyper link have no place in a native link. If at least one of
 ### Links that need a closer look
 
 - **Deleted elements:** the link is copied with its text and has no URL, just like the source link. The report counts these under `deadLinks`. `.label` still returns the text, so check `.url` before you show the link.
-- **Cleared links:** a Hyper link that was cleared after it was copied is cleared in the native field too. For Typed Link you get a warning, which holds up the field until you clear the native field yourself. A native link that you filled in by hand, next to an empty source field, stays as it is. The same goes for a native link whose Hyper value was dropped by Craft, because the entry was saved while the source field was not in its layout.
+- **Cleared links:** a Hyper or Linkit link that was cleared after it was copied is cleared in the native field too. For Typed Link you get a warning, which holds up the field until you clear the native field yourself. A native link that you filled in by hand, next to an empty source field, stays as it is. The same goes for a native link whose Hyper or Linkit value was dropped by Craft, because the entry was saved while the source field was not in its layout.
 - **No destination:** a link with only a text, such as Hyper's Passive type, is not copied, because Craft stores nothing without a destination. It gives a warning and holds up `finalize` until you give it a destination or clear it. In old revisions it does not hold it up: the report lists the texts under `revisionTexts`. A link without a text and a destination counts as empty and gives no warning, even if it has a title, an ARIA label or custom fields.
 
 ### Typed Link Field
@@ -163,6 +164,19 @@ Custom fields of a Hyper link have no place in a native link. If at least one of
 - `custom` links may use relative URLs, anchors and custom schemes only if the source field had validation turned off for that type and your Craft version has the setting.
 - The settings that make a custom text required or limit its length have no native equivalent. The audit reports them.
 - If a field also allows a type without a native equivalent, such as `site`, `user` or a type of another plugin, the audit reports it and the native field does not get that type. Links of such a type hold up the field. A field that allows no other types is refused.
+
+### Linkit
+
+- Twitter, Facebook, Instagram and LinkedIn links become URL links. The native field then accepts any address, not only one of that network.
+- The default text of the field becomes the label of links without a text of their own. Linkit can still store a text or new-tab setting that the field no longer offers. It ignores them, so they are not copied.
+- Links that open in a new tab get `noopener noreferrer` as `rel`, as in Linkit. This needs Craft 5.6 or later.
+- A URL link that starts with an alias, such as `@web/about`, is not copied, because Craft does not resolve aliases in links. It holds up the field until you replace the alias with a full address or a path.
+- The native field allows paths, anchors (`#`) and `mailto:` addresses in URL links if the Linkit field did. For `mailto:`, Craft only has **Allow custom URL schemes**, which also allows others, such as `tel:`. It needs Craft 5.7 or later. In older versions such links hold up the field.
+- A space in a URL becomes `%20`, because Craft would make it a `+`. For the same reason, a space in a phone number becomes a `-` in Craft versions that would do that there. A phone number with a `.` or `/` is not accepted by Craft and holds up the field.
+- Without a text of its own, a Linkit link to an asset shows the filename, and a URL link the whole address. A native link shows the title of the asset, and the address without `https://`.
+- Limits on which sections, volumes, category groups or product types can be chosen are kept, as for Typed Link Field.
+- Custom dropdown labels, placeholders and selection labels have no native equivalent. The audit reports them.
+- If a field also allows links to users or a type from another plugin, the audit reports it and the native field does not get that type. Links of such a type hold up the field. A field that allows no other types is refused.
 
 ## Template changes
 
@@ -197,6 +211,21 @@ Only for Typed Link Field:
 | `getLinkAttributes()`, `getRawLinkAttributes()` | `.attributes` on Craft 5.9 or later. Add your own attributes yourself. |
 | `getTarget()`, `getTitle()`, `getAriaLabel()` | `.target`, `.title`, `.ariaLabel` |
 | `getAllowTarget()` and other checks of field settings | Remove the check and read the value |
+
+Only for Linkit:
+
+| Source link | Native link |
+| --- | --- |
+| `{{ entry.ctaLink }}`, `{{ entry.ctaLink\|raw }}` | `{{ entry.ctaLink.link }}`. Linkit prints a whole `<a>` tag, a native link only its URL. |
+| `.link(attributes)`, `getLink(attributes)` | `.link`, or your own `<a>` tag with the attributes |
+| `.customText` | `.label` |
+| `.label` | No equivalent. In Linkit this is the name of the link type, in a native link its text. The scan does not report it. |
+| `.type` | `.type` is a short name, such as `entry`, instead of a class name |
+| `.typeHandle` | `.type`, which is `tel` instead of `phone`, and `url` for social links |
+| `.available` | `.url`. Linkit hides links to disabled elements in `.link`, and a native link does not. Where they must stay hidden, check `.element.status`. |
+| `.targetString` | `.target`, which is empty instead of `_self` |
+| `.baseLinkAttributes` | `.attributes` on Craft 5.9 or later, which also has the `href` |
+| `.entry`, `.asset`, `.category`, `.user`, `.product` | `.element` |
 
 ## Reports, backups and state
 
