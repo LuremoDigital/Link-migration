@@ -11,6 +11,7 @@ use luremo\linkmigrator\models\AuditResult;
 use luremo\linkmigrator\models\ContentMigrationResult;
 use luremo\linkmigrator\models\FieldAudit;
 use luremo\linkmigrator\models\FieldPlan;
+use luremo\linkmigrator\services\AgentPromptService;
 use luremo\linkmigrator\services\ContentMigrationService;
 use yii\console\ExitCode;
 
@@ -22,6 +23,18 @@ class GuideController extends Controller
     private const COMMAND = 'php craft link-migrator';
     /** Problems with the same cause are listed together, with this many examples. */
     private const EXAMPLE_LIMIT = 5;
+
+    /**
+     * Only an edit of the link itself solves these, and nobody can edit a revision. A failed save, an unknown
+     * warning, or a warning that an update or a setting solves is no reason to remove revisions.
+     */
+    private const REVISION_WARNINGS = [
+        ContentMigrationService::ALIAS_WARNING,
+        ContentMigrationService::CUSTOM_FIELDS_WARNING,
+        ContentMigrationService::TYPE_WARNING,
+        ContentMigrationService::TYPE_AS_URL_WARNING,
+        ContentMigrationService::MISSING_ELEMENT_WARNING,
+    ];
 
     /** @var string|null The handle of the only source field to migrate. */
     public ?string $field = null;
@@ -605,12 +618,14 @@ class GuideController extends Controller
                 if ($this->rootElement($element)->getIsRevision()) {
                     $revisions[] = $this->describe($element);
                     $this->revisionIds[] = (int)$item['elementId'];
-                    // A failed save or an unknown warning is never evidence that history must be removed.
-                    if (array_intersect($item['warnings'] ?? [], [
-                        ContentMigrationService::ALIAS_WARNING,
-                        ContentMigrationService::CUSTOM_FIELDS_WARNING,
-                    ]) !== []) {
-                        $this->isBlockedByRevision = true;
+                    foreach ($item['warnings'] ?? [] as $warning) {
+                        // An update of Commerce solves this one.
+                        if (preg_match('/[ "](?:craftcommerce-)?product(?:"|$)/', $warning)) {
+                            continue;
+                        }
+                        foreach (self::REVISION_WARNINGS as $template) {
+                            $this->isBlockedByRevision = $this->isBlockedByRevision || AgentPromptService::isMessage($warning, $template);
+                        }
                     }
                 } else {
                     $current[] = $this->describe($element);
@@ -627,7 +642,7 @@ class GuideController extends Controller
         }
 
         if ($this->isBlockedByRevision) {
-            $this->line("\n  A revision cannot be edited. Fix errors and retry first. If an alias or custom field still blocks migration and you can discard all old revisions, back up the database before running `php craft utils/prune-revisions --max-revisions=0`.");
+            $this->line("\n  A revision cannot be edited. Solve everything else first, such as errors, field settings and updates of Craft or Commerce, and retry. If a link in an old revision still blocks migration and you can discard all old revisions, back up the database before running `php craft utils/prune-revisions --max-revisions=0`.");
         }
         $this->line('');
         return $problems;
