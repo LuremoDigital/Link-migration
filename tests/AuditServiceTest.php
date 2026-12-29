@@ -434,7 +434,7 @@ PHP,
         ], $patterns);
     }
 
-    public function testTypedLinkTypeExtractionHonorsDisabledRowsAndSafeDefault(): void
+    public function testTypedLinkTypeExtractionFollowsTheTypeSwitchesUnlessAllTypesAreOn(): void
     {
         $method = new \ReflectionMethod(AuditService::class, 'extractLinkTypes');
         $service = new AuditService();
@@ -446,11 +446,14 @@ PHP,
                 'entry' => [],
             ],
         ], 'typed-link'));
-        self::assertSame(['url'], $method->invoke($service, [
+        // The settings of a new Typed Link field: all types on, with the switch of each type off.
+        self::assertSame(['url', 'custom', 'user', 'site'], $method->invoke($service, [
             'enableAllLinkTypes' => true,
             'typeSettings' => [
-                'url' => [],
+                'url' => ['enabled' => false],
                 'custom' => ['enabled' => false],
+                'user' => ['enabled' => false],
+                'site' => ['enabled' => false],
             ],
         ], 'typed-link'));
     }

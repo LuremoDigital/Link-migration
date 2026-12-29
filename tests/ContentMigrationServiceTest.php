@@ -61,6 +61,22 @@ final class TypedLinkFixture extends \yii\base\Model
     }
 }
 
+final class TypedSiteLinkFixture extends \yii\base\Model
+{
+    public ?int $linkedSiteId = null;
+    public ?string $customText = null;
+
+    public function isEmpty(): bool
+    {
+        return empty($this->linkedSiteId);
+    }
+
+    public function getLinkType(): object
+    {
+        return (object)['name' => 'site'];
+    }
+}
+
 final class ContentMigrationServiceTest extends TestCase
 {
     private mixed $previousApp;
@@ -678,7 +694,9 @@ final class ContentMigrationServiceTest extends TestCase
     public function testReadsATypedLinkThatWouldSerializeAsEmpty(): void
     {
         $link = new TypedLinkFixture(['linkedId' => 7, 'linkedSiteId' => 1, 'customText' => 'Go 🚀']);
-        $element = $this->createStub(ElementInterface::class);
+        $element = $this->createStub(\craft\elements\Entry::class);
+        $element->id = 5;
+        $element->siteId = 1;
         $element->method('getFieldValue')->willReturn($link);
         $element->method('getSerializedFieldValues')->willReturn(['cta' => '{"type":"entry","linkedId":null,"payload":null}']);
 
@@ -691,6 +709,86 @@ final class ContentMigrationServiceTest extends TestCase
                 ['runtimeHandle' => 'cta'],
             ),
         );
+    }
+
+    public function testTypedLinkToASiteIsReportedInsteadOfSkippedAsEmpty(): void
+    {
+        $service = new ContentMigrationService();
+        $field = new FieldAudit(['sourceKind' => 'typed-link']);
+        $isEmpty = new \ReflectionMethod($service, 'isEmptyHyperValue');
+        $read = fn(array $config) => (new \ReflectionMethod($service, 'readTypedLink'))
+            ->invoke($service, new TypedSiteLinkFixture($config));
+
+        foreach ([['linkedSiteId' => 2], ['linkedSiteId' => 2, 'customText' => 'Hello']] as $config) {
+            $value = $read($config);
+            self::assertFalse($isEmpty->invoke($service, $value));
+
+            $conversion = (new \ReflectionMethod($service, 'convertSourceValue'))->invoke($service, $field, $value, 1);
+            self::assertSame('unsupported', $conversion['status']);
+            self::assertSame(['Unsupported Typed Link type for content migration: site'], $conversion['warnings']);
+        }
+
+        self::assertTrue($isEmpty->invoke($service, $read([])));
+    }
+
+    public function testDisabledTypedLinkCannotBeSkippedOrCopiedAsTheDefaultType(): void
+    {
+        $service = new ContentMigrationService();
+        $field = new FieldAudit(['sourceKind' => 'typed-link', 'uid' => 'cta-uid']);
+        $element = $this->createStub(\craft\elements\Entry::class);
+        $element->id = 5;
+        $element->siteId = 1;
+        $fallback = new TypedLinkFixture();
+        $element->method('getFieldValue')->willReturn($fallback);
+        $stored = new \ReflectionProperty($service, 'typedLinkRows');
+        $read = fn() => (new \ReflectionMethod($service, 'getStoredFieldValue'))
+            ->invoke($service, $element, $field, ['runtimeHandle' => 'cta']);
+
+        $stored->setValue($service, ['5:1' => ['type' => 'site', 'linkedSiteId' => 2]]);
+        foreach ([null, 42] as $id) {
+            $fallback->linkedId = $id;
+            $value = $read();
+            self::assertFalse((new \ReflectionMethod($service, 'isEmptyHyperValue'))->invoke($service, $value));
+            $result = (new \ReflectionMethod($service, 'convertSourceValue'))->invoke($service, $field, $value, 1);
+            self::assertSame('unsupported', $result['status']);
+            self::assertSame(2, $result['backup']['linkedSiteId']);
+            self::assertStringContainsString('"site"', $result['warnings'][0]);
+        }
+
+        // The same element can have a different link on its other site.
+        $element->siteId = 2;
+        self::assertSame('entry', $read()['type']);
+
+        $fallback->linkedId = null;
+        $stored->setValue($service, ['5:2' => ['type' => 'entry', 'linkedSiteId' => 2]]);
+        (new \ReflectionProperty($service, 'rawContentCache'))->setValue($service, ['5:2' => null]);
+        self::assertNull($read());
+    }
+
+    public function testTypedPhoneAliasesUseTheSameNativeType(): void
+    {
+        $service = new ContentMigrationService();
+        $link = new class extends \yii\base\Model {
+            public string $name;
+            public ?string $linkedUrl = null;
+
+            public function getLinkType(): object
+            {
+                return (object)['name' => $this->name];
+            }
+
+        };
+        $read = new \ReflectionMethod($service, 'readTypedLink');
+        $empty = new \ReflectionMethod($service, 'isEmptyHyperValue');
+        $convert = new \ReflectionMethod($service, 'convertTypedLinkValue');
+        foreach (['phone', 'tel'] as $name) {
+            $link->name = $name;
+            $link->linkedUrl = null;
+            self::assertTrue($empty->invoke($service, $read->invoke($service, $link)));
+            $link->linkedUrl = '+31201234567';
+            $result = $convert->invoke($service, $read->invoke($service, $link));
+            self::assertSame('tel', $result['payload']['type']);
+        }
     }
 
     public function testSavingKeepsTypedLinksAndMakesNoRevision(): void

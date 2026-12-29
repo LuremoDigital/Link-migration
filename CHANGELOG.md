@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Typed Link fields that allow all link types, the default of Typed Link Field, can now be migrated. Before, the audit refused them with “Typed Link enabled link types could not be determined”.
+- A Typed Link field that also allows a type without a native equivalent, such as `user` or `site`, is no longer refused as a whole. Like in a Hyper field, only an actual link of such a type holds up the field. A field that allows nothing else is still refused.
+
 ## 2.0.0 - 2026-12-24
 
 ### Added

@@ -291,6 +291,44 @@ final class MappingStrategyServiceTest extends TestCase
         self::assertCount(2, $decision->unsupportedReasons);
     }
 
+    public function testTypedLinkFieldWithSomeUnsupportedTypesIsPartial(): void
+    {
+        $decision = $this->service()->decide(
+            ['enableAllLinkTypes' => true, 'typeSettings' => [
+                'entry' => ['enabled' => false, 'sources' => '*'],
+                'custom' => ['enabled' => false, 'disableValidation' => true],
+            ]],
+            ['url', 'custom', 'entry', 'user', 'site'],
+            false,
+            [],
+            'typed-link',
+            [],
+            ['allowAnchors' => true],
+        );
+
+        self::assertSame(MappingDecision::STATUS_PARTIAL, $decision->status);
+        self::assertSame(['url', 'entry'], $decision->craftLinkTypes);
+        self::assertSame([], $decision->unsupportedReasons);
+        self::assertStringContainsString('"user"', $decision->warnings[0]);
+        self::assertStringContainsString('"site"', $decision->warnings[1]);
+        self::assertSame(['allowAnchors' => true], $decision->typeSettings['url']);
+    }
+
+    public function testUnsupportedTypedLinkTypeDoesNotHideAnInvalidSourceRestriction(): void
+    {
+        $decision = $this->service()->decide(
+            ['typeSettings' => ['entry' => ['enabled' => true, 'sources' => ['section:removed']]]],
+            ['entry', 'user'],
+            false,
+            [],
+            'typed-link',
+            ['entry' => ['section:news']],
+        );
+
+        self::assertSame(MappingDecision::STATUS_UNSUPPORTED, $decision->status);
+        self::assertStringContainsString('no longer exist', $decision->unsupportedReasons[0]);
+    }
+
     private function service(): MappingStrategyService
     {
         return new MappingStrategyService();
