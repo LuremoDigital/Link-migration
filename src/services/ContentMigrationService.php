@@ -50,6 +50,7 @@ class ContentMigrationService extends Component
     private const TYPED_LINK_RECORD = 'lenz\\linkfield\\records\\LinkRecord';
     private array $fieldContextCache = [];
     private array $rawContentCache = [];
+    private array $typedLinkRows = [];
 
     public function migrate(AuditResult $audit, array $options): ContentMigrationResult
     {
@@ -114,7 +115,7 @@ class ContentMigrationService extends Component
             }
             foreach ($queries as $query) {
                 foreach ($query->batch($batchSize) as $batch) {
-                    $this->primeBatchCaches($batch);
+                    $this->primeBatchCaches($batch, $fieldAudit);
 
                     foreach ($batch as $element) {
                         $fieldContext = $this->resolveFieldContext($element, $fieldAudit->fieldId);
@@ -314,7 +315,7 @@ class ContentMigrationService extends Component
         $unverified = [];
         foreach ($this->buildElementQueries($fieldAudit->containers) as $query) {
             foreach ($query->batch(100) as $batch) {
-                $this->primeBatchCaches($batch);
+                $this->primeBatchCaches($batch, $fieldAudit);
 
                 foreach ($batch as $element) {
                     $fieldContext = $this->resolveFieldContext($element, $fieldAudit->fieldId);
@@ -418,13 +419,29 @@ class ContentMigrationService extends Component
         return array_keys($layoutIds);
     }
 
-    private function primeBatchCaches(array $batch): void
+    private function primeBatchCaches(array $batch, FieldAudit $fieldAudit): void
     {
         $this->rawContentCache = [];
+        $this->typedLinkRows = [];
 
         $condition = $this->buildElementSiteCondition($batch);
         if ($condition === null) {
             return;
+        }
+
+        // Typed Link can replace a disabled type with the field default while loading it.
+        // Keep the original destinations for this field and batch, including each site's revisions.
+        if ($fieldAudit->sourceKind === 'typed-link') {
+            $recordClass = self::TYPED_LINK_RECORD;
+            $rows = (new Query())
+                ->select(['elementId', 'siteId', 'type', 'linkedId', 'linkedSiteId', 'linkedUrl', 'payload'])
+                ->from($recordClass::tableName())
+                ->where($condition)
+                ->andWhere(['fieldId' => $fieldAudit->fieldId])
+                ->all();
+            foreach ($rows as $row) {
+                $this->typedLinkRows[$row['elementId'] . ':' . $row['siteId']] = $row;
+            }
         }
 
         $rows = (new Query())
@@ -743,6 +760,17 @@ class ContentMigrationService extends Component
 
         if ($fieldAudit->sourceKind === 'typed-link') {
             $value = $this->readTypedLink($element->getFieldValue($fieldHandle));
+            $stored = $this->typedLinkRows[$this->elementKey($element)] ?? null;
+            if ($stored && (
+                !is_array($value) ||
+                $stored['type'] !== ($value['type'] ?? null) ||
+                $this->isEmptyHyperValue($value)
+            )) {
+                // A site ID alone is a destination only for site links. Element links also store their owner's site.
+                if ($this->hasDestination($stored) || ($stored['type'] === 'site' && !empty($stored['linkedSiteId']))) {
+                    return $stored + ['hasOtherDestination' => true, 'unresolvedTypedLink' => true];
+                }
+            }
         } else {
             $values = $element->getSerializedFieldValues([$fieldHandle]);
             $value = $this->unwrapStoredFieldValue($values[$fieldHandle] ?? null);
@@ -777,7 +805,8 @@ class ContentMigrationService extends Component
         }
         // Only the link itself knows where such a type keeps its destination. A link to a site has just a site ID.
         if (
-            !in_array($value['type'], ['asset', 'category', 'custom', 'email', 'entry', 'tel', 'url'], true) &&
+            !isset(MappingStrategyService::TYPED_LINK_TYPE_MAP[$this->normalizeType($value['type'])]) &&
+            !$this->hasDestination($value) &&
             !$link->isEmpty()
         ) {
             $value['hasOtherDestination'] = true;
@@ -1512,6 +1541,13 @@ class ContentMigrationService extends Component
     private function convertTypedLinkValue(mixed $value, ?int $elementSiteId = null): array
     {
         $backup = $this->backupPayload($value);
+        if (is_array($value) && !empty($value['unresolvedTypedLink'])) {
+            return [
+                'status' => 'unsupported',
+                'warnings' => [sprintf('Typed Link could not load the stored "%s" link. Restore its type or replace the link before migrating.', $value['type'])],
+                'backup' => $backup,
+            ];
+        }
         $warnings = [];
         $isDead = false;
         $payload = $this->readTypedLinkProperty($value, 'payload');
@@ -1527,15 +1563,7 @@ class ContentMigrationService extends Component
         $linkValue = $this->readTypedLinkProperty($value, 'linkedUrl');
         $element = $this->readElement($value) ?? $this->resolveLinkedElement($type, $linkedId, $linkedSiteId);
 
-        $nativeType = match ($type) {
-            'asset' => 'asset',
-            'category' => 'category',
-            'email' => 'email',
-            'entry' => 'entry',
-            'tel', 'phone' => 'tel',
-            'url', 'custom' => 'url',
-            default => null,
-        };
+        $nativeType = MappingStrategyService::TYPED_LINK_TYPE_MAP[$type] ?? null;
 
         if ($nativeType === null) {
             return [

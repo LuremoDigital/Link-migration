@@ -17,6 +17,7 @@ class MappingStrategyService extends Component
         'tel' => 'tel',
         'url' => 'url',
     ];
+    public const TYPED_LINK_TYPE_MAP = self::TYPE_MAP + ['custom' => 'url'];
 
     public static function supportsLegacyTargetField(string $linkClass = Link::class): bool
     {
@@ -61,16 +62,12 @@ class MappingStrategyService extends Component
             $decision->warnings[] = "$sourceLabel field does not list enabled link types; using Craft Link defaults.";
         }
 
+        $typeMap = $sourceKind === 'typed-link' ? self::TYPED_LINK_TYPE_MAP : self::TYPE_MAP;
         foreach ($linkTypes as $type) {
             $normalized = strtolower((string)$type);
 
-            if ($sourceKind === 'typed-link' && $normalized === 'custom') {
-                $decision->craftLinkTypes[] = 'url';
-                continue;
-            }
-
-            if (isset(self::TYPE_MAP[$normalized])) {
-                $decision->craftLinkTypes[] = self::TYPE_MAP[$normalized];
+            if (isset($typeMap[$normalized])) {
+                $decision->craftLinkTypes[] = $typeMap[$normalized];
                 continue;
             }
 
