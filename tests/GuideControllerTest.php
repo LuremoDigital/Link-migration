@@ -19,6 +19,7 @@ use luremo\linkmigrator\services\PlanService;
 use luremo\linkmigrator\services\ReportService;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use yii\base\InvalidConfigException;
 
 final class GuideControllerTest extends TestCase
 {
@@ -31,47 +32,17 @@ final class GuideControllerTest extends TestCase
         $revision->method('getUiLabel')->willReturn('Our launch');
         $revision->trashed = $isTrashed;
 
-        $plugin = $this->createStub(LinkMigrator::class);
-        $plugin->method('getContentMigration')->willReturn(new ContentMigrationService());
-        LinkMigrator::$plugin = $plugin;
+        $result = new ContentMigrationResult();
+        $item = ['field' => 'cta', 'elementId' => 7, 'siteId' => 1];
+        $result->recordError($item + ['reason' => 'saveElement() returned false.']);
+        $result->addWarning($item + ['warnings' => ['Unknown warning.', 'Prepared native Link field rejects the value.']]);
+        $output = $this->captureProblems($revision, $result);
+        self::assertStringNotContainsString('prune-revisions', $output);
+        self::assertStringNotContainsString($trashAdvice, $output);
 
-        $previousApp = Craft::$app;
-        Craft::$app = new class($revision) {
-            public function __construct(private readonly Entry $revision)
-            {
-            }
-
-            public function getElements(): self
-            {
-                return $this;
-            }
-
-            public function getElementById(): Entry
-            {
-                return $this->revision;
-            }
-
-            public function getIsMultiSite(): bool
-            {
-                return false;
-            }
-        };
-
-        try {
-            $result = new ContentMigrationResult();
-            $item = ['field' => 'cta', 'elementId' => 7, 'siteId' => 1];
-            $result->recordError($item + ['reason' => 'saveElement() returned false.']);
-            $result->addWarning($item + ['warnings' => ['Unknown warning.', 'Prepared native Link field rejects the value.']]);
-            $output = $this->capture('showProblems', $result);
-            self::assertStringNotContainsString('prune-revisions', $output);
-            self::assertStringNotContainsString($trashAdvice, $output);
-
-            $result = new ContentMigrationResult();
-            $result->addWarning($item + ['warnings' => [$warning]]);
-            $output = $this->capture('showProblems', $result);
-        } finally {
-            Craft::$app = $previousApp;
-        }
+        $result = new ContentMigrationResult();
+        $result->addWarning($item + ['warnings' => [$warning]]);
+        $output = $this->captureProblems($revision, $result);
 
         self::assertStringContainsString('“Our launch”, an old revision' . ($isTrashed ? ' of something in the trash' : '') . "\n", $output);
         self::assertSame($isAdvised && !$isTrashed, str_contains($output, '`php craft utils/prune-revisions --max-revisions=0`'));
@@ -95,6 +66,34 @@ final class GuideControllerTest extends TestCase
             'in the trash' => [sprintf(ContentMigrationService::TYPE_WARNING, 'Typed Link', 'site'), true, true],
             'in the trash, solved by an update' => [ContentMigrationService::SMS_WARNING, false, true],
             'solved by turning the type on' => ['Typed Link could not load the stored "email" link. Restore its type or replace the link before migrating.', false],
+        ];
+    }
+
+    #[DataProvider('entriesOfADeletedSection')]
+    public function testNamesAnEntryOfADeletedSection(bool $isTrashed, bool $isDraft, bool $isRevision, string $expected): void
+    {
+        $exception = new InvalidConfigException('Invalid section ID: 4');
+        $entry = $this->createStub(Entry::class);
+        $entry->method('getSection')->willThrowException($exception);
+        $entry->method('getUiLabel')->willThrowException($exception);
+        $entry->method('getCpEditUrl')->willThrowException($exception);
+        $entry->method('getIsDraft')->willReturn($isDraft);
+        $entry->method('getIsRevision')->willReturn($isRevision);
+        $entry->method('__toString')->willReturn('Our launch');
+        $entry->trashed = $isTrashed;
+
+        $result = new ContentMigrationResult();
+        $result->addWarning(['field' => 'cta', 'elementId' => 7, 'siteId' => 1, 'warnings' => [ContentMigrationService::ALIAS_WARNING]]);
+
+        self::assertStringContainsString("“Our launch”, in a deleted section, $expected\n", $this->captureProblems($entry, $result));
+    }
+
+    public static function entriesOfADeletedSection(): array
+    {
+        return [
+            'entry' => [true, false, false, 'in the trash'],
+            'draft, which Craft does not put in the trash' => [false, true, false, 'a draft'],
+            'revision, which Craft does not put in the trash' => [false, false, true, 'an old revision'],
         ];
     }
 
@@ -232,6 +231,41 @@ final class GuideControllerTest extends TestCase
         self::assertStringContainsString('- `more` (Hyper), native field `moreNative`: cannot be migrated. Some reason.', $prompt);
         self::assertStringContainsString('`more`: Blocks deployment of the switch-over', $prompt);
         self::assertStringNotContainsString('optional', $prompt);
+    }
+
+    private function captureProblems(Entry $element, ContentMigrationResult $result): string
+    {
+        $plugin = $this->createStub(LinkMigrator::class);
+        $plugin->method('getContentMigration')->willReturn(new ContentMigrationService());
+        LinkMigrator::$plugin = $plugin;
+
+        $previousApp = Craft::$app;
+        Craft::$app = new class($element) {
+            public function __construct(private readonly Entry $element)
+            {
+            }
+
+            public function getElements(): self
+            {
+                return $this;
+            }
+
+            public function getElementById(): Entry
+            {
+                return $this->element;
+            }
+
+            public function getIsMultiSite(): bool
+            {
+                return false;
+            }
+        };
+
+        try {
+            return $this->capture('showProblems', $result);
+        } finally {
+            Craft::$app = $previousApp;
+        }
     }
 
     private function plan(string $handle, string $step): FieldPlan
