@@ -227,6 +227,39 @@ final class GuideControllerTest extends TestCase
         ];
     }
 
+    #[DataProvider('reviewMoments')]
+    public function testOnlyAsksForAReviewWhenEverythingIsDone(array $steps, bool $canChangeFields, array $properties, bool $isAsked): void
+    {
+        $plan = $this->createStub(PlanService::class);
+        $plan->method('canChangeFields')->willReturn($canChangeFields);
+        $plugin = $this->createStub(LinkMigrator::class);
+        $plugin->method('getPlan')->willReturn($plan);
+        LinkMigrator::$plugin = $plugin;
+
+        $plans = [];
+        foreach ($steps as $handle => $step) {
+            $plans[] = $this->plan($handle, $step);
+        }
+        $output = $this->capture('finish', null, ['plans' => $plans] + $properties);
+
+        self::assertSame($isAsked, str_contains($output, '/plugin-store/reviews/link-migrator'));
+    }
+
+    public static function reviewMoments(): array
+    {
+        $done = ['cta' => FieldPlan::STEP_DONE];
+
+        return [
+            'everything is done' => [$done, true, [], true],
+            'everything is done where fields cannot be changed' => [$done, false, [], true],
+            'nothing is done' => [['cta' => FieldPlan::STEP_WAIT], false, [], false],
+            'a field is left' => [$done + ['more' => FieldPlan::STEP_UNSUPPORTED], false, [], false],
+            'a native field is missing' => [$done + ['more' => FieldPlan::STEP_MISSING], true, [], false],
+            'template lines still need an edit' => [$done, true, ['hasManualWork' => true], false],
+            'only looked at one field' => [$done, true, ['field' => 'cta'], false],
+        ];
+    }
+
     public function testWritesAPromptForAnEnvironmentThatIsNotReady(): void
     {
         [$output, $prompt] = $this->capturePrompt(
