@@ -24,6 +24,7 @@ use yii\console\ExitCode;
 class GuideController extends Controller
 {
     private const COMMAND = 'php craft link-migrator';
+    private const REVIEW_URL = 'https://console.craftcms.com/accounts/me/plugin-store/reviews/link-migrator';
     /** Problems with the same cause are listed together, with this many examples. */
     private const EXAMPLE_LIMIT = 5;
 
@@ -464,8 +465,19 @@ class GuideController extends Controller
         } elseif ($left === [] && $missing === []) {
             $this->success(($this->field ?? 'This environment') . ' is finished.');
         }
+        if ($left === [] && $missing === [] && $this->field === null && !$this->hasManualWork) {
+            $this->askForReview();
+        }
 
         return ExitCode::OK;
+    }
+
+    private function askForReview(): void
+    {
+        $this->line("\nThat was it, all your links have moved. Thank you for using Link Migrator! :)");
+        $this->line('I made it to save you a boring job. If it did, would you leave a short review on the Craft Plugin Store? It helps others find it, and it would make my day:');
+        $this->stdout('  ' . self::REVIEW_URL . "\n", Console::FG_CYAN);
+        $this->line('Luuk');
     }
 
     /**

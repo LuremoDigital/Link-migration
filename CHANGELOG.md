@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- When all fields are switched over, the guide thanks you and links to the page where you can leave a review on the Craft Plugin Store.
+
 ## 2.1.0 - 2026-12-29
 
 ### Added
